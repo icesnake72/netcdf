@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>카카오맵</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background: #f5f5f5;
+    }
+    
+    .header {
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: white;
+      padding: 20px;
+      text-align: center;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+    }
+    
+    .header h1 {
+      font-size: 2em;
+      margin-bottom: 10px;
+    }
+    
+    .nav-links {
+      margin-top: 15px;
+      display: flex;
+      justify-content: center;
+      gap: 15px;
+      flex-wrap: wrap;
+    }
+    
+    .nav-link {
+      display: inline-block;
+      padding: 8px 20px;
+      background: rgba(255, 255, 255, 0.2);
+      color: white;
+      text-decoration: none;
+      border-radius: 20px;
+      font-weight: 600;
+      transition: all 0.3s;
+      border: 2px solid rgba(255, 255, 255, 0.3);
+    }
+    
+    .nav-link:hover {
+      background: rgba(255, 255, 255, 0.3);
+      transform: translateY(-2px);
+      box-shadow: 0 5px 15px rgba(0, 0, 0, 0.2);
+    }
+    
+    #map {
+      width: 100%;
+      height: calc(100vh - 120px);
+      min-height: 600px;
+    }
+    
+    .loading {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      color: #667eea;
+      font-size: 1.2em;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>🗺️ 카카오맵</h1>
+    <p>지도 전용 페이지</p>
+    <div class="nav-links">
+      <a href="/" class="nav-link">🏠 메인</a>
+      <a href="/list" class="nav-link">📊 파일 목록 & 카카오맵</a>
+      <a href="/map" class="nav-link">🗺️ 지도만 보기</a>
+    </div>
+  </div>
+  
+  <div id="map">
+    <div class="loading">지도를 불러오는 중...</div>
+  </div>
+
+  <!-- 카카오맵 API (body 끝에 배치) -->
+  <script type="text/javascript" src="//dapi.kakao.com/v2/maps/sdk.js?appkey=937051c9c5046c28782dfefe1ef93f3e&libraries=services,clusterer,drawing"></script>
+  
+  <script>
+    let map = null;
+    
+    // 페이지 로드 시 지도 초기화
+    window.addEventListener('load', function() {
+      console.log('[지도] window.load 이벤트 발생');
+      console.log('[지도] 카카오맵 API 로드 상태:', typeof window.kakao);
+      
+      // 카카오맵 API가 로드될 때까지 대기 후 지도 초기화
+      function waitAndInitMap() {
+        if (typeof window.kakao !== 'undefined' && typeof window.kakao.maps !== 'undefined') {
+          console.log('[지도] ✅ 카카오맵 API 로드 확인 완료, 지도 초기화 시작');
+          initMap();
+        } else {
+          console.log('[지도] ⏳ 카카오맵 API 로드 대기 중...');
+          setTimeout(waitAndInitMap, 100);
+        }
+      }
+      
+      // 즉시 확인
+      waitAndInitMap();
+    });
+    
+    // 카카오맵 초기화
+    function initMap() {
+      try {
+        console.log('[지도] initMap() 함수 시작');
+        
+        const container = document.getElementById('map');
+        console.log('[지도] 지도 컨테이너:', container);
+        
+        if (!container) {
+          console.error('[지도] ❌ 지도 컨테이너를 찾을 수 없습니다 (id="map")');
+          return;
+        }
+        
+        // 로딩 메시지 제거
+        container.innerHTML = '';
+        
+        const options = {
+          center: new kakao.maps.LatLng(36.5, 127.5), // 한국 중심
+          level: 8
+        };
+        
+        console.log('[지도] 지도 옵션:', options);
+        console.log('[지도] kakao.maps.Map 생성 시도...');
+        
+        map = new kakao.maps.Map(container, options);
+        console.log('[지도] ✅ 지도 객체 생성 완료');
+        
+        // 지도 타입 컨트롤 추가
+        const mapTypeControl = new kakao.maps.MapTypeControl();
+        map.addControl(mapTypeControl, kakao.maps.ControlPosition.TOPRIGHT);
+        console.log('[지도] ✅ 지도 타입 컨트롤 추가 완료');
+        
+        // 줌 컨트롤 추가
+        const zoomControl = new kakao.maps.ZoomControl();
+        map.addControl(zoomControl, kakao.maps.ControlPosition.RIGHT);
+        console.log('[지도] ✅ 줌 컨트롤 추가 완료');
+        
+        console.log('[지도] ✅✅✅ 카카오맵 초기화 완료!');
+      } catch (error) {
+        console.error('[지도] ❌❌❌ 카카오맵 초기화 오류 발생');
+        console.error('[지도] 오류 타입:', error.name);
+        console.error('[지도] 오류 메시지:', error.message);
+        console.error('[지도] 오류 스택:', error.stack);
+        
+        const mapDiv = document.getElementById('map');
+        if (mapDiv) {
+          mapDiv.innerHTML = 
+            '<div style="padding: 40px; text-align: center; color: #721c24; background: #f8d7da; border-radius: 8px; margin: 20px;">' +
+            '<div style="font-size: 48px; margin-bottom: 15px;">🗺️</div>' +
+            '<div style="font-weight: 600; margin-bottom: 10px; font-size: 18px;">지도를 초기화할 수 없습니다</div>' +
+            '<div style="font-size: 14px; color: #666; margin-bottom: 15px;">오류: ' + error.message + '</div>' +
+            '<div style="font-size: 12px; color: #999; margin-bottom: 15px;">브라우저 콘솔(F12)에서 자세한 오류를 확인하세요</div>' +
+            '<button onclick="location.reload()" style="padding: 10px 20px; background: #667eea; color: white; border: none; border-radius: 5px; cursor: pointer; font-weight: 600;">새로고침</button>' +
+            '</div>';
+        }
+      }
+    }
+  </script>
+</body>
+</html>
+

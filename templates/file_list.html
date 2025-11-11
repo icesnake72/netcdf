@@ -1,0 +1,1005 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NetCDF 파일 목록</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      min-height: 100vh;
+      padding: 20px;
+    }
+    
+    .container {
+      max-width: 100%;
+      margin: 0 auto;
+      background: white;
+      border-radius: 15px;
+      box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
+      overflow: hidden;
+    }
+    
+    .header {
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: white;
+      padding: 30px;
+      text-align: center;
+    }
+    
+    .header h1 {
+      font-size: 2.5em;
+      margin-bottom: 10px;
+    }
+    
+    .nav-links {
+      margin-top: 20px;
+      display: flex;
+      justify-content: center;
+      gap: 15px;
+      flex-wrap: wrap;
+    }
+    
+    .nav-link {
+      display: inline-block;
+      padding: 10px 25px;
+      background: rgba(255, 255, 255, 0.2);
+      color: white;
+      text-decoration: none;
+      border-radius: 25px;
+      font-weight: 600;
+      transition: all 0.3s;
+      border: 2px solid rgba(255, 255, 255, 0.3);
+    }
+    
+    .nav-link:hover {
+      background: rgba(255, 255, 255, 0.3);
+      transform: translateY(-2px);
+      box-shadow: 0 5px 15px rgba(0, 0, 0, 0.2);
+    }
+    
+    .content {
+      padding: 30px;
+    }
+    
+    /* 상단: 파일 목록 썸네일 */
+    .file-thumbnails-section {
+      margin-bottom: 10px;
+    }
+    
+    .section-title {
+      color: #667eea;
+      font-size: 1.5em;
+      margin-bottom: 15px;
+      padding-bottom: 10px;
+      border-bottom: 2px solid #667eea;
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+    
+    .section-title-text {
+      flex-shrink: 0;
+    }
+    
+    .stats {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-left: auto;
+    }
+    
+    .stat-box {
+      background: white;
+      padding: 8px 12px;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      border: 1px solid #e0e0e0;
+    }
+    
+    .stat-value {
+      font-size: 1.2em;
+      font-weight: bold;
+      color: #667eea;
+    }
+    
+    .stat-label {
+      color: #666;
+      font-size: 0.85em;
+    }
+    
+    .file-thumbnails {
+      display: flex;
+      gap: 15px;
+      overflow-x: auto;
+      padding: 15px 0;
+      background: #f8f9fa;
+      border-radius: 10px;
+      padding: 20px;
+    }
+    
+    .file-thumbnail {
+      flex-shrink: 0;
+      width: 64px;
+      cursor: pointer;
+      transition: none;
+      text-align: center;
+    }
+    
+    .file-thumbnail.active img {
+      border: 2px solid #667eea;
+      border-radius: 5px;
+    }
+    
+    .file-thumbnail img {
+      width: 64px;
+      height: auto;
+      border-radius: 5px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+    }
+    
+    .file-thumbnail.no-image {
+      width: 64px;
+      height: 64px;
+      background: #ddd;
+      border-radius: 5px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 24px;
+      color: #999;
+    }
+    
+    .file-thumbnail.active.no-image {
+      border: 2px solid #667eea;
+      border-radius: 5px;
+    }
+    
+    /* 선택된 파일 정보 섹션 */
+    .selected-file-section {
+      margin-bottom: 10px;
+      background: #f8f9fa;
+      border-radius: 10px;
+      padding: 10px;
+      display: none;
+    }
+    
+    .selected-file-section.active {
+      display: block;
+    }
+    
+    .image-info {
+      background: white;
+      border-radius: 8px;
+      padding: 10px;
+      overflow-x: auto;
+    }
+    
+    .info-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9em;
+    }
+    
+    .info-table th {
+      background: #667eea;
+      color: white;
+      padding: 8px 12px;
+      text-align: left;
+      font-weight: 600;
+      border: 1px solid #ddd;
+    }
+    
+    .info-table td {
+      padding: 8px 12px;
+      border: 1px solid #ddd;
+      background: #f9f9f9;
+      word-break: break-all;
+    }
+    
+    .info-table tr:first-child th {
+      border-top-left-radius: 4px;
+      border-top-right-radius: 4px;
+    }
+    
+    .info-table tr:last-child td {
+      border-bottom-left-radius: 4px;
+      border-bottom-right-radius: 4px;
+    }
+    
+    .info-table th:first-child,
+    .info-table td:first-child {
+      border-left: none;
+    }
+    
+    .info-table th:last-child,
+    .info-table td:last-child {
+      border-right: none;
+    }
+    
+    /* 하단: 카카오맵 */
+    .map-section {
+      width: 100%;
+    }
+    
+    #map {
+      width: 100%;
+      height: 600px;
+      border-radius: 8px;
+      border: 2px solid #ddd;
+      overflow: hidden; /* 컨테이너 경계를 넘어가는 부분 숨김 */
+      position: relative;
+      box-sizing: border-box; /* border를 포함한 크기 계산 */
+    }
+    
+    /* 카카오맵 내부 요소들이 컨테이너를 넘지 않도록 */
+    #map > div {
+      width: 100% !important;
+      height: 100% !important;
+      overflow: hidden !important;
+    }
+    
+    .loading {
+      text-align: center;
+      padding: 40px;
+      color: #667eea;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>📊 NetCDF 파일 목록</h1>
+      <p>데이터베이스에 저장된 파일 목록과 이미지</p>
+      <div class="nav-links">
+        <a href="/" class="nav-link">🏠 메인</a>
+        <a href="/list" class="nav-link">📊 파일 목록 & 카카오맵</a>
+      </div>
+    </div>
+    
+    <div class="content">
+      <!-- 상단: 파일 목록 썸네일 -->
+      <div class="file-thumbnails-section">
+        <div class="section-title">
+          <span class="section-title-text">파일 목록</span>
+          <div class="stats">
+            <div class="stat-box">
+              <span class="stat-value" id="totalFiles">-</span>
+              <span class="stat-label">전체 파일</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-value" id="withPreview">-</span>
+              <span class="stat-label">이미지 있음</span>
+            </div>
+          </div>
+        </div>
+        
+        <div class="file-thumbnails" id="fileList">
+          <div class="loading">로딩 중...</div>
+        </div>
+      </div>
+      
+      <!-- 선택된 파일 정보 섹션 -->
+      <div class="selected-file-section" id="selectedFileSection">
+        <div class="section-title">선택된 파일 정보</div>
+        
+        <div class="image-info" id="imageInfo" style="display: none;">
+          <table class="info-table">
+            <tr>
+              <th>파일명</th>
+              <th>변수</th>
+              <th>크기</th>
+              <th>관측시간</th>
+            </tr>
+            <tr>
+              <td id="infoFilename">-</td>
+              <td id="infoVariable">-</td>
+              <td id="infoSize">-</td>
+              <td id="infoDatetime">-</td>
+            </tr>
+          </table>
+        </div>
+      </div>
+      
+      <!-- 하단: 카카오맵 -->
+      <div class="map-section">
+        <div class="section-title">카카오맵</div>
+        <div id="map"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 카카오맵 API (body 끝에 배치 - React와 동일한 위치) -->
+  <script type="text/javascript" src="//dapi.kakao.com/v2/maps/sdk.js?appkey=937051c9c5046c28782dfefe1ef93f3e&libraries=services,clusterer,drawing"></script>
+  
+  <script>
+    let selectedFileId = null;
+    let map = null;
+    let currentOverlay = null;
+    let currentOverlayType = null;
+    let currentOverlayData = null;
+    let overlayIdleListener = null;
+    let overlayZoomListener = null;
+    let overlayCenterListener = null;
+    let currentImageData = null;
+    let allFiles = [];
+    let lastBounds = null; // 마지막으로 설정한 bounds 저장
+    
+    // 페이지 로드 시 즉시 지도 초기화 (카카오맵 API는 body 끝에서 로드됨)
+    window.addEventListener('load', function() {
+      console.log('[초기화] window.load 이벤트 발생');
+      console.log('[초기화] 카카오맵 API 로드 상태:', typeof window.kakao);
+      
+      // 카카오맵 API가 로드될 때까지 대기 후 지도 초기화
+      function waitAndInitMap() {
+        if (typeof window.kakao !== 'undefined' && typeof window.kakao.maps !== 'undefined') {
+          console.log('[초기화] ✅ 카카오맵 API 로드 확인 완료, 지도 초기화 시작');
+          initMap();
+          
+          // 지도 초기화와 동시에 파일 목록 로드
+          console.log('[초기화] 파일 목록 로드 시작');
+          loadFileList();
+        } else {
+          console.log('[초기화] ⏳ 카카오맵 API 로드 대기 중...');
+          setTimeout(waitAndInitMap, 100);
+        }
+      }
+      
+      // 즉시 확인
+      waitAndInitMap();
+    });
+    
+    // 키보드 이벤트 리스너 추가 (방향키 좌우로 썸네일 이동)
+    document.addEventListener('keydown', function(event) {
+      // 입력 필드에 포커스가 있는 경우 키보드 이벤트 무시
+      const activeElement = document.activeElement;
+      if (activeElement && (activeElement.tagName === 'INPUT' || activeElement.tagName === 'TEXTAREA')) {
+        return;
+      }
+      
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        navigateThumbnails(event.key === 'ArrowLeft' ? -1 : 1);
+      }
+    });
+    
+    // 썸네일 이동 함수
+    function navigateThumbnails(direction) {
+      const thumbnails = Array.from(document.querySelectorAll('.file-thumbnail'));
+      if (thumbnails.length === 0) {
+        console.log('[키보드 네비게이션] 썸네일이 없습니다');
+        return;
+      }
+      
+      // 현재 선택된 썸네일 찾기
+      let currentIndex = -1;
+      if (selectedFileId) {
+        currentIndex = thumbnails.findIndex(thumb => {
+          const fileId = parseInt(thumb.getAttribute('data-file-id'));
+          return fileId === selectedFileId;
+        });
+      }
+      
+      // 선택된 썸네일이 없으면 첫 번째/마지막 썸네일 선택
+      if (currentIndex === -1) {
+        currentIndex = direction === -1 ? thumbnails.length - 1 : 0;
+      } else {
+        // 이전/다음 인덱스 계산
+        currentIndex += direction;
+        
+        // 범위 확인
+        if (currentIndex < 0) {
+          currentIndex = thumbnails.length - 1; // 처음에서 이전 누르면 마지막으로
+        } else if (currentIndex >= thumbnails.length) {
+          currentIndex = 0; // 마지막에서 다음 누르면 처음으로
+        }
+      }
+      
+      // 선택된 썸네일 찾기
+      const targetThumbnail = thumbnails[currentIndex];
+      if (targetThumbnail) {
+        const fileId = parseInt(targetThumbnail.getAttribute('data-file-id'));
+        
+        // allFiles 배열에서 파일 정보 찾기
+        const fileInfo = allFiles.find(f => f.id === fileId);
+        const hasPreview = fileInfo ? fileInfo.has_preview : !targetThumbnail.classList.contains('no-image');
+        
+        console.log('[키보드 네비게이션] 썸네일 이동:', {
+          direction: direction === -1 ? '이전' : '다음',
+          currentIndex: currentIndex,
+          fileId: fileId,
+          hasPreview: hasPreview
+        });
+        
+        // 썸네일 선택
+        selectFile(fileId, hasPreview);
+        
+        // 선택된 썸네일로 스크롤
+        targetThumbnail.scrollIntoView({
+          behavior: 'smooth',
+          block: 'nearest',
+          inline: 'center'
+        });
+      }
+    }
+    
+    // 카카오맵 초기화
+    function initMap() {
+      try {
+        console.log('[카카오맵] initMap() 함수 시작');
+        
+        const container = document.getElementById('map');
+        console.log('[카카오맵] 지도 컨테이너:', container);
+        
+        if (!container) {
+          console.error('[카카오맵] ❌ 지도 컨테이너를 찾을 수 없습니다 (id="map")');
+          return;
+        }
+        
+        console.log('[카카오맵] 컨테이너 크기:', container.offsetWidth, 'x', container.offsetHeight);
+        
+        const options = {
+          center: new kakao.maps.LatLng(36.5, 127.5), // 한국 중심
+          level: 8
+        };
+        
+        console.log('[카카오맵] 지도 옵션:', options);
+        console.log('[카카오맵] kakao.maps.Map 생성 시도...');
+        
+        map = new kakao.maps.Map(container, options);
+        console.log('[카카오맵] ✅ 지도 객체 생성 완료:', map);
+        
+        // 지도 크기 조정 (컨테이너에 맞춤)
+        kakao.maps.event.addListener(map, 'tilesloaded', function() {
+          console.log('[카카오맵] 타일 로드 완료, 지도 크기 조정');
+          map.relayout(); // 지도 크기 재계산
+        });
+        
+        if (!overlayIdleListener) {
+          overlayIdleListener = function() {
+            if (currentOverlayType === 'custom') {
+              updateCustomOverlaySize();
+            }
+          };
+          kakao.maps.event.addListener(map, 'idle', overlayIdleListener);
+        }
+        if (!overlayZoomListener) {
+          overlayZoomListener = function() {
+            if (currentOverlayType === 'custom') {
+              updateCustomOverlaySize();
+            }
+          };
+          kakao.maps.event.addListener(map, 'zoom_changed', overlayZoomListener);
+        }
+        if (!overlayCenterListener) {
+          overlayCenterListener = function() {
+            if (currentOverlayType === 'custom') {
+              updateCustomOverlaySize();
+            }
+          };
+          kakao.maps.event.addListener(map, 'center_changed', overlayCenterListener);
+        }
+        
+        // 지도 타입 컨트롤 추가
+        console.log('[카카오맵] 지도 타입 컨트롤 추가 중...');
+        const mapTypeControl = new kakao.maps.MapTypeControl();
+        map.addControl(mapTypeControl, kakao.maps.ControlPosition.TOPRIGHT);
+        console.log('[카카오맵] ✅ 지도 타입 컨트롤 추가 완료');
+        
+        // 줌 컨트롤 추가
+        console.log('[카카오맵] 줌 컨트롤 추가 중...');
+        const zoomControl = new kakao.maps.ZoomControl();
+        map.addControl(zoomControl, kakao.maps.ControlPosition.RIGHT);
+        console.log('[카카오맵] ✅ 줌 컨트롤 추가 완료');
+        
+        // 지도 크기 재계산
+        setTimeout(() => {
+          map.relayout();
+          console.log('[카카오맵] 지도 크기 재계산 완료');
+        }, 100);
+        
+        console.log('[카카오맵] ✅✅✅ 카카오맵 초기화 완료!');
+      } catch (error) {
+        console.error('[카카오맵] ❌❌❌ 카카오맵 초기화 오류 발생');
+        console.error('[카카오맵] 오류 타입:', error.name);
+        console.error('[카카오맵] 오류 메시지:', error.message);
+        console.error('[카카오맵] 오류 스택:', error.stack);
+        
+        const mapDiv = document.getElementById('map');
+        if (mapDiv) {
+          mapDiv.innerHTML = 
+            '<div style="padding: 20px; text-align: center; color: #721c24; background: #f8d7da; border-radius: 8px;">' +
+            '<div style="font-weight: 600; margin-bottom: 10px;">지도를 초기화할 수 없습니다</div>' +
+            '<div style="font-size: 14px; color: #666;">오류: ' + error.message + '</div>' +
+            '</div>';
+        }
+      }
+    }
+    
+    async function loadFileList() {
+      try {
+        const response = await fetch('/api/files');
+        const data = await response.json();
+        
+        if (data.success) {
+          allFiles = data.files;
+          displayFileList(data.files);
+          updateStats(data.files);
+        } else {
+          document.getElementById('fileList').innerHTML = 
+            '<div class="loading">파일 목록을 불러올 수 없습니다</div>';
+        }
+      } catch (error) {
+        console.error('파일 목록 로딩 오류:', error);
+        document.getElementById('fileList').innerHTML = 
+          '<div class="loading">파일 목록을 불러올 수 없습니다</div>';
+      }
+    }
+    
+    async function displayFileList(files) {
+      console.log('[파일 목록 표시] ==========================================');
+      console.log('[파일 목록 표시] 파일 개수:', files.length);
+      
+      const fileListDiv = document.getElementById('fileList');
+      if (!fileListDiv) {
+        console.error('[파일 목록 표시] ❌ fileList 요소를 찾을 수 없습니다');
+        return;
+      }
+      
+      if (files.length === 0) {
+        console.log('[파일 목록 표시] 파일이 없습니다');
+        fileListDiv.innerHTML = '<div class="loading">파일이 없습니다</div>';
+        return;
+      }
+      
+      let html = '';
+      
+      // 먼저 모든 파일의 썸네일을 로드
+      for (const file of files) {
+        const hasPreview = file.has_preview;
+        
+        if (hasPreview) {
+          const cachedUrl = file.preview_image_url ? (file.preview_image_url.startsWith('http') ? file.preview_image_url : window.location.origin + file.preview_image_url) : null;
+          
+          if (cachedUrl) {
+            html += `
+              <div class="file-thumbnail" 
+                   onclick="selectFile(${file.id}, true)"
+                   data-file-id="${file.id}">
+                <img src="${cachedUrl}" alt="${escapeHtml(file.filename)}" 
+                     onerror="this.parentElement.innerHTML='<div class=\\'no-image\\' title=\\'${escapeHtml(file.filename)}\\'>📄</div>';">
+              </div>
+            `;
+          } else {
+            try {
+              const imgResponse = await fetch(`/api/image/${file.id}`);
+              const imgData = await imgResponse.json();
+              
+              if (imgData.success && imgData.image) {
+                const imgUrl = imgData.image.image_url || imgData.image.image_path;
+                const fullImgUrl = imgUrl.startsWith('http') ? imgUrl : window.location.origin + imgUrl;
+                
+                html += `
+                  <div class="file-thumbnail" 
+                       onclick="selectFile(${file.id}, true)"
+                       data-file-id="${file.id}">
+                    <img src="${fullImgUrl}" alt="${escapeHtml(file.filename)}" 
+                         onerror="this.parentElement.innerHTML='<div class=\\'no-image\\' title=\\'${escapeHtml(file.filename)}\\'>📄</div>';">
+                  </div>
+                `;
+              } else {
+                html += `
+                  <div class="file-thumbnail no-image" 
+                       onclick="selectFile(${file.id}, false)"
+                       data-file-id="${file.id}">
+                    📄
+                  </div>
+                `;
+              }
+            } catch (error) {
+              console.error(`파일 ${file.id} 썸네일 로드 실패:`, error);
+              html += `
+                <div class="file-thumbnail no-image" 
+                     onclick="selectFile(${file.id}, false)"
+                     data-file-id="${file.id}">
+                  📄
+                  <div class="file-thumbnail-label">${escapeHtml(file.filename.substring(0, 10))}...</div>
+                </div>
+              `;
+            }
+          }
+        } else {
+          html += `
+            <div class="file-thumbnail no-image" 
+                 onclick="selectFile(${file.id}, false)"
+                 data-file-id="${file.id}">
+              📄
+              <div class="file-thumbnail-label">${escapeHtml(file.filename.substring(0, 10))}...</div>
+            </div>
+          `;
+        }
+      }
+      
+      fileListDiv.innerHTML = html;
+      console.log('[파일 목록 표시] ✅ 파일 목록 HTML 생성 완료, DOM에 추가됨');
+      console.log('[파일 목록 표시] 생성된 파일 항목 개수:', document.querySelectorAll('.file-thumbnail').length);
+      console.log('[파일 목록 표시] ==========================================');
+    }
+    
+    function updateStats(files) {
+      const total = files.length;
+      const withPreview = files.filter(f => f.has_preview).length;
+      
+      document.getElementById('totalFiles').textContent = total;
+      document.getElementById('withPreview').textContent = withPreview;
+    }
+    
+    function selectFile(fileId, hasPreview) {
+      console.log('[파일 선택] ==========================================');
+      console.log('[파일 선택] 파일 ID:', fileId);
+      console.log('[파일 선택] 이미지 있음:', hasPreview);
+      
+      try {
+        // 활성화 클래스 제거
+        const allItems = document.querySelectorAll('.file-thumbnail');
+        allItems.forEach(item => {
+          item.classList.remove('active');
+        });
+        
+        // 선택된 항목 활성화
+        const selectedItem = document.querySelector(`[data-file-id="${fileId}"]`);
+        if (selectedItem) {
+          selectedItem.classList.add('active');
+          console.log('[파일 선택] ✅ 활성화 클래스 추가 완료');
+        }
+        
+        selectedFileId = fileId;
+        
+        // 선택된 파일 정보 섹션 표시
+        const selectedFileSection = document.getElementById('selectedFileSection');
+        if (selectedFileSection) {
+          selectedFileSection.classList.add('active');
+        }
+        
+        if (hasPreview) {
+          console.log('[파일 선택] 이미지가 있으므로 loadImage() 호출');
+          loadImage(fileId);
+        } else {
+          console.log('[파일 선택] 이미지가 없습니다');
+          document.getElementById('imageInfo').style.display = 'none';
+        }
+        
+        console.log('[파일 선택] ==========================================');
+      } catch (error) {
+        console.error('[파일 선택] ❌ 오류 발생:', error);
+        console.error('[파일 선택] 오류 스택:', error.stack);
+      }
+    }
+    
+    async function loadImage(fileId) {
+      console.log('[이미지 로드] ==========================================');
+      console.log('[이미지 로드] 파일 ID:', fileId);
+      console.log('[이미지 로드] API 요청 시작:', `/api/image/${fileId}`);
+      
+      try {
+        const response = await fetch(`/api/image/${fileId}`);
+        console.log('[이미지 로드] API 응답 상태:', response.status, response.statusText);
+        
+        const data = await response.json();
+        console.log('[이미지 로드] API 응답 데이터:', data);
+        
+        if (data.success && data.image) {
+          const img = data.image;
+          console.log('[이미지 로드] ✅ 이미지 데이터 수신 완료');
+          
+          currentImageData = img;
+          const imgPath = img.image_url || img.image_path;
+          const fullImgUrl = imgPath.startsWith('http') ? imgPath : window.location.origin + imgPath;
+          console.log('[이미지 로드] 사용할 이미지 경로:', fullImgUrl);
+          
+          // 이미지 정보 표시
+          const imageInfo = document.getElementById('imageInfo');
+          const infoFilename = document.getElementById('infoFilename');
+          const infoVariable = document.getElementById('infoVariable');
+          const infoSize = document.getElementById('infoSize');
+          const infoDatetime = document.getElementById('infoDatetime');
+          
+          if (imageInfo) {
+            imageInfo.style.display = 'block';
+          }
+          
+          if (infoFilename) {
+            infoFilename.textContent = img.filename;
+          }
+          
+          if (infoVariable) {
+            infoVariable.textContent = img.variable_name || 'N/A';
+          }
+          
+          if (infoSize) {
+            let sizeText = `${img.width} × ${img.height}`;
+            const dpiInfo = img.dpi;
+            if (dpiInfo && (dpiInfo.x || dpiInfo.y)) {
+              const dpiX = dpiInfo.x ? formatDpiValue(dpiInfo.x) : null;
+              const dpiY = dpiInfo.y ? formatDpiValue(dpiInfo.y) : null;
+              if (dpiX && dpiY) {
+                sizeText += dpiX === dpiY
+                  ? ` (${dpiX} dpi)`
+                  : ` (${dpiX} × ${dpiY} dpi)`;
+              } else if (dpiX || dpiY) {
+                const singleDpi = dpiX || dpiY;
+                sizeText += ` (${singleDpi} dpi)`;
+              }
+            }
+            infoSize.textContent = sizeText;
+          }
+          
+          if (infoDatetime) {
+            infoDatetime.textContent = img.observation_datetime;
+          }
+          
+          console.log('[이미지 로드] 이미지 정보 표시 완료');
+          
+          // 좌표 정보 확인 및 자동 오버레이
+          console.log('[이미지 로드] 좌표 정보 확인:', img.coordinates);
+          
+          if (img.coordinates) {
+            console.log('[이미지 로드] ✅ 좌표 정보 있음, 자동 오버레이 실행');
+            // 자동으로 지도에 오버레이
+            overlayOnMap();
+          } else {
+            console.log('[이미지 로드] ⚠️ 좌표 정보 없음');
+          }
+          
+          console.log('[이미지 로드] ==========================================');
+        } else {
+          console.warn('[이미지 로드] ⚠️ API 응답 실패 또는 이미지 데이터 없음');
+          document.getElementById('imageInfo').style.display = 'none';
+        }
+      } catch (error) {
+        console.error('[이미지 로드] ❌ 오류 발생:', error);
+        console.error('[이미지 로드] 오류 타입:', error.name);
+        console.error('[이미지 로드] 오류 메시지:', error.message);
+        console.error('[이미지 로드] 오류 스택:', error.stack);
+        
+        document.getElementById('imageInfo').style.display = 'none';
+      }
+    }
+    
+    function escapeHtml(text) {
+      const div = document.createElement('div');
+      div.textContent = text;
+      return div.innerHTML;
+    }
+
+    function formatDpiValue(value) {
+      const num = Number(value);
+      if (!Number.isFinite(num)) {
+        return value;
+      }
+      return Number.isInteger(num) ? num.toFixed(0) : num.toFixed(2);
+    }
+    
+    function updateCustomOverlaySize() {
+      if (!map || !currentOverlayData) {
+        return;
+      }
+      
+      const projection = map.getProjection();
+      if (!projection) {
+        return;
+      }
+      
+      const nwPixel = projection.containerPointFromCoords(currentOverlayData.nw);
+      const nePixel = projection.containerPointFromCoords(currentOverlayData.ne);
+      const swPixel = projection.containerPointFromCoords(currentOverlayData.sw);
+      
+      if (!nwPixel || !nePixel || !swPixel) {
+        return;
+      }
+      
+      const width = Math.abs(nePixel.x - nwPixel.x);
+      const height = Math.abs(swPixel.y - nwPixel.y);
+      const size = Math.max(width, height, 20);
+      
+      currentOverlayData.container.style.width = `${size}px`;
+      currentOverlayData.container.style.height = `${size}px`;
+      currentOverlayData.size = size;
+      
+      if (currentOverlay && typeof currentOverlay.setPosition === 'function') {
+        currentOverlay.setPosition(currentOverlayData.nw);
+      }
+    }
+    
+    // 지도에 이미지 오버레이 (파일 선택 시 자동 호출)
+    function overlayOnMap() {
+      // 지도가 초기화되지 않았으면 대기
+      if (!map) {
+        console.warn('[오버레이] 지도가 아직 초기화되지 않았습니다. 잠시 대기 후 재시도...');
+        setTimeout(() => {
+          if (map) {
+            overlayOnMap();
+          }
+        }, 500);
+        return;
+      }
+      
+      if (!currentImageData || !currentImageData.coordinates) {
+        console.warn('[오버레이] 좌표 정보가 없습니다.');
+        return;
+      }
+      
+      console.log('[오버레이] 이미지 오버레이 시작:', currentImageData.filename);
+      console.log('[오버레이] 좌표 정보:', currentImageData.coordinates);
+      
+      const coords = currentImageData.coordinates;
+      const imgPath = currentImageData.image_url || currentImageData.image_path;
+      const imageSrc = imgPath.startsWith('http') ? imgPath : window.location.origin + imgPath;
+      
+      // 지도 범위 설정
+      const swLat = coords.bounds.sw.lat;
+      const swLng = coords.bounds.sw.lng;
+      const neLat = coords.bounds.ne.lat;
+      const neLng = coords.bounds.ne.lng;
+      
+      const sw = new kakao.maps.LatLng(swLat, swLng);
+      const ne = new kakao.maps.LatLng(neLat, neLng);
+      const bounds = new kakao.maps.LatLngBounds(sw, ne);
+      
+      // 지도 범위에 맞춰 이동 (패딩 추가)
+      // bounds 비교 시 정확도를 높이기 위해 허용 오차 추가
+      const currentBounds = map.getBounds();
+      let shouldUpdateBounds = true;
+      
+      // 마지막으로 설정한 bounds와 비교 (더 정확한 비교)
+      if (lastBounds) {
+        const lastSW = lastBounds.getSouthWest();
+        const lastNE = lastBounds.getNorthEast();
+        
+        // 경도/위도 차이가 매우 작으면 (0.005도 이하) bounds 업데이트 안 함
+        const latDiff = Math.abs(lastSW.getLat() - swLat) + Math.abs(lastNE.getLat() - neLat);
+        const lngDiff = Math.abs(lastSW.getLng() - swLng) + Math.abs(lastNE.getLng() - neLng);
+        
+        if (latDiff < 0.005 && lngDiff < 0.005) {
+          shouldUpdateBounds = false;
+          console.log('[오버레이] 마지막 bounds와 거의 동일하여 지도 이동 스킵 (latDiff:', latDiff, ', lngDiff:', lngDiff, ')');
+        }
+      }
+      
+      // 마지막 bounds가 없거나 현재 bounds와 다르면 업데이트
+      if (shouldUpdateBounds) {
+        console.log('[오버레이] 지도 bounds 업데이트:', {
+          sw: `(${swLat}, ${swLng})`,
+          ne: `(${neLat}, ${neLng})`,
+          lastBounds: lastBounds ? '있음' : '없음'
+        });
+        // 지도 이동 실행
+        map.setBounds(bounds, 20);
+        // 마지막 bounds 저장
+        lastBounds = bounds;
+      } else {
+        console.log('[오버레이] 지도 이동 스킵됨');
+      }
+      
+      // 좌표 범위에 맞춰 이미지를 오버레이
+      const center = new kakao.maps.LatLng(coords.center.lat, coords.center.lng);
+      
+      // 이미지를 먼저 프리로드하고, 로드 완료 후 오버레이 생성 (깜빡임 방지)
+      const img = new Image();
+      img.onload = function() {
+        console.log('[오버레이] 이미지 URL:', imageSrc);
+        console.log('[오버레이] 중심 좌표:', center.toString());
+        
+        // 기존 오버레이 제거
+        if (currentOverlay) {
+          if (currentOverlay.setMap) {
+            currentOverlay.setMap(null);
+          }
+          currentOverlay = null;
+        }
+        currentOverlayType = null;
+        currentOverlayData = null;
+        
+        if (kakao.maps.GroundOverlay) {
+          currentOverlay = new kakao.maps.GroundOverlay(imageSrc, bounds, {
+            clickable: false,
+            opacity: 0.75
+          });
+          currentOverlay.setMap(map);
+          currentOverlayType = 'ground';
+          console.log('[오버레이] ✅ GroundOverlay로 이미지 오버레이 완료');
+        } else {
+          console.warn('[오버레이] GroundOverlay 미지원, CustomOverlay로 대체합니다.');
+          const projection = map.getProjection();
+          
+          const cornerPointsArray = Array.isArray(coords.corner_points) ? coords.corner_points : null;
+          const pointMap = {};
+          if (cornerPointsArray) {
+            cornerPointsArray.forEach(point => {
+              if (point && point.name) {
+                pointMap[point.name.toUpperCase()] = new kakao.maps.LatLng(point.lat, point.lng);
+              }
+            });
+          }
+          
+          const nwLatLng = pointMap['NW'] || new kakao.maps.LatLng(neLat, swLng);
+          const neLatLng = pointMap['NE'] || ne;
+          const swLatLng = pointMap['SW'] || sw;
+          
+          const nwPixel = projection.containerPointFromCoords(nwLatLng);
+          const nePixel = projection.containerPointFromCoords(neLatLng);
+          const swPixel = projection.containerPointFromCoords(swLatLng);
+          
+          if (!nwPixel || !nePixel || !swPixel) {
+            console.warn('[오버레이] 모서리 컨테이너 좌표 계산 실패');
+            return;
+          }
+          
+          const width = Math.abs(nePixel.x - nwPixel.x);
+          const height = Math.abs(swPixel.y - nwPixel.y);
+          const size = Math.max(width, height, 20);
+          
+          const container = document.createElement('div');
+          container.style.position = 'relative';
+          container.style.opacity = '0.75';
+          container.style.width = `${size}px`;
+          container.style.height = `${size}px`;
+          container.style.borderRadius = '4px';
+          container.style.boxShadow = '0 4px 12px rgba(0,0,0,0.3)';
+          container.style.overflow = 'hidden';
+          
+          const overlayImg = document.createElement('img');
+          overlayImg.src = imageSrc;
+          overlayImg.alt = escapeHtml(currentImageData.filename);
+          overlayImg.style.width = '100%';
+          overlayImg.style.height = '100%';
+          overlayImg.style.objectFit = 'fill';
+          overlayImg.onerror = function() {
+            console.error('[오버레이] 이미지 로드 오류:', this.src);
+            this.style.display = 'none';
+          };
+          
+          container.appendChild(overlayImg);
+          
+          currentOverlay = new kakao.maps.CustomOverlay({
+            content: container,
+            position: nwLatLng,
+            xAnchor: 0,
+            yAnchor: 0,
+            zIndex: 1
+          });
+          currentOverlay.setMap(map);
+          currentOverlayType = 'custom';
+          currentOverlayData = {
+            nw: nwLatLng,
+            ne: neLatLng,
+            sw: swLatLng,
+            container,
+            size
+          };
+          updateCustomOverlaySize();
+          console.log('[오버레이] ✅ CustomOverlay로 이미지 오버레이 완료');
+        }
+      };
+      
+      img.onerror = function() {
+        console.error('[오버레이] ❌ 이미지 로드 실패:', imageSrc);
+        console.error('[오버레이] 이미지 경로:', imgPath);
+      };
+      
+      console.log('[오버레이] 이미지 프리로드 시작:', imageSrc);
+      img.src = imageSrc;
+    }
+  </script>
+</body>
+</html>

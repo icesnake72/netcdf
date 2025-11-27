@@ -475,8 +475,8 @@
         }
         if (!overlayZoomListener) {
           overlayZoomListener = function() {
-            if (currentOverlayType === 'custom') {
-              updateCustomOverlaySize();
+            if (currentImageData && currentImageData.coordinates) {
+              overlayOnMap(true);
             }
           };
           kakao.maps.event.addListener(map, 'zoom_changed', overlayZoomListener);
@@ -790,39 +790,54 @@
       return Number.isInteger(num) ? num.toFixed(0) : num.toFixed(2);
     }
     
+    function coordsToContainerPoint(latlng) {
+      if (!map) return null;
+      const projection = map.getProjection();
+      if (!projection) return null;
+      const point = projection.containerPointFromCoords(latlng);
+      if (point) {
+        return {
+          x: point.x + window.scrollX,
+          y: point.y + window.scrollY
+        };
+      }
+      return null;
+    }
+    
     function updateCustomOverlaySize() {
       if (!map || !currentOverlayData) {
         return;
       }
       
-      const projection = map.getProjection();
-      if (!projection) {
-        return;
-      }
-      
-      const nwPixel = projection.containerPointFromCoords(currentOverlayData.nw);
-      const nePixel = projection.containerPointFromCoords(currentOverlayData.ne);
-      const swPixel = projection.containerPointFromCoords(currentOverlayData.sw);
+      const nwPixel = coordsToContainerPoint(currentOverlayData.nw);
+      const nePixel = coordsToContainerPoint(currentOverlayData.ne);
+      const swPixel = coordsToContainerPoint(currentOverlayData.sw);
       
       if (!nwPixel || !nePixel || !swPixel) {
         return;
       }
       
-      const width = Math.abs(nePixel.x - nwPixel.x);
-      const height = Math.abs(swPixel.y - nwPixel.y);
-      const size = Math.max(width, height, 20);
+      const width = Math.max(Math.abs(nePixel.x - nwPixel.x), 20);
+      const height = Math.max(Math.abs(swPixel.y - nwPixel.y), 20);
       
-      currentOverlayData.container.style.width = `${size}px`;
-      currentOverlayData.container.style.height = `${size}px`;
-      currentOverlayData.size = size;
+      if (currentOverlayData.wrapper) {
+        currentOverlayData.wrapper.style.width = `${width}px`;
+        currentOverlayData.wrapper.style.height = `${height}px`;
+      }
+      if (currentOverlayData.overlayImg) {
+        currentOverlayData.overlayImg.style.width = `${width}px`;
+        currentOverlayData.overlayImg.style.height = `${height}px`;
+      }
+      currentOverlayData.width = width;
+      currentOverlayData.height = height;
       
       if (currentOverlay && typeof currentOverlay.setPosition === 'function') {
-        currentOverlay.setPosition(currentOverlayData.nw);
+        currentOverlay.setPosition(currentOverlayData.center);
       }
     }
     
     // 지도에 이미지 오버레이 (파일 선택 시 자동 호출)
-    function overlayOnMap() {
+    function overlayOnMap(skipBoundsUpdate = false) {
       // 지도가 초기화되지 않았으면 대기
       if (!map) {
         console.warn('[오버레이] 지도가 아직 초기화되지 않았습니다. 잠시 대기 후 재시도...');
@@ -877,7 +892,7 @@
       }
       
       // 마지막 bounds가 없거나 현재 bounds와 다르면 업데이트
-      if (shouldUpdateBounds) {
+      if (shouldUpdateBounds && !skipBoundsUpdate) {
         console.log('[오버레이] 지도 bounds 업데이트:', {
           sw: `(${swLat}, ${swLng})`,
           ne: `(${neLat}, ${neLng})`,
@@ -920,8 +935,6 @@
           console.log('[오버레이] ✅ GroundOverlay로 이미지 오버레이 완료');
         } else {
           console.warn('[오버레이] GroundOverlay 미지원, CustomOverlay로 대체합니다.');
-          const projection = map.getProjection();
-          
           const cornerPointsArray = Array.isArray(coords.corner_points) ? coords.corner_points : null;
           const pointMap = {};
           if (cornerPointsArray) {
@@ -935,47 +948,49 @@
           const nwLatLng = pointMap['NW'] || new kakao.maps.LatLng(neLat, swLng);
           const neLatLng = pointMap['NE'] || ne;
           const swLatLng = pointMap['SW'] || sw;
+          const seLatLng = pointMap['SE'] || new kakao.maps.LatLng(swLat, neLng);
           
-          const nwPixel = projection.containerPointFromCoords(nwLatLng);
-          const nePixel = projection.containerPointFromCoords(neLatLng);
-          const swPixel = projection.containerPointFromCoords(swLatLng);
+          const nwPixel = coordsToContainerPoint(nwLatLng);
+          const nePixel = coordsToContainerPoint(neLatLng);
+          const swPixel = coordsToContainerPoint(swLatLng);
+          const centerPixel = coordsToContainerPoint(center);
           
-          if (!nwPixel || !nePixel || !swPixel) {
+          if (!nwPixel || !nePixel || !swPixel || !centerPixel) {
             console.warn('[오버레이] 모서리 컨테이너 좌표 계산 실패');
             return;
           }
           
-          const width = Math.abs(nePixel.x - nwPixel.x);
-          const height = Math.abs(swPixel.y - nwPixel.y);
-          const size = Math.max(width, height, 20);
-          
-          const container = document.createElement('div');
-          container.style.position = 'relative';
-          container.style.opacity = '0.75';
-          container.style.width = `${size}px`;
-          container.style.height = `${size}px`;
-          container.style.borderRadius = '4px';
-          container.style.boxShadow = '0 4px 12px rgba(0,0,0,0.3)';
-          container.style.overflow = 'hidden';
+          const width = Math.max(Math.abs(nePixel.x - nwPixel.x), 20);
+          const height = Math.max(Math.abs(swPixel.y - nwPixel.y), 20);
           
           const overlayImg = document.createElement('img');
           overlayImg.src = imageSrc;
           overlayImg.alt = escapeHtml(currentImageData.filename);
-          overlayImg.style.width = '100%';
-          overlayImg.style.height = '100%';
+          overlayImg.style.width = `${width}px`;
+          overlayImg.style.height = `${height}px`;
           overlayImg.style.objectFit = 'fill';
           overlayImg.onerror = function() {
             console.error('[오버레이] 이미지 로드 오류:', this.src);
             this.style.display = 'none';
           };
           
-          container.appendChild(overlayImg);
+          const wrapper = document.createElement('div');
+          wrapper.style.position = 'absolute';
+          wrapper.style.left = '0';
+          wrapper.style.top = '0';
+          wrapper.style.width = `${width}px`;
+          wrapper.style.height = `${height}px`;
+          wrapper.style.opacity = '0.75';
+          wrapper.style.borderRadius = '4px';
+          wrapper.style.boxShadow = '0 4px 12px rgba(0,0,0,0.3)';
+          wrapper.style.overflow = 'hidden';
+          wrapper.appendChild(overlayImg);
           
           currentOverlay = new kakao.maps.CustomOverlay({
-            content: container,
-            position: nwLatLng,
-            xAnchor: 0,
-            yAnchor: 0,
+            content: wrapper,
+            position: center,
+            xAnchor: 0.5,
+            yAnchor: 0.5,
             zIndex: 1
           });
           currentOverlay.setMap(map);
@@ -984,8 +999,12 @@
             nw: nwLatLng,
             ne: neLatLng,
             sw: swLatLng,
-            container,
-            size
+            se: seLatLng,
+            center: center,
+            wrapper,
+            overlayImg,
+            width,
+            height
           };
           updateCustomOverlaySize();
           console.log('[오버레이] ✅ CustomOverlay로 이미지 오버레이 완료');

@@ -499,8 +499,34 @@ def generate_map_overlay_image(filepath, output_path):
       elif len(data.shape) > 3:
         data = data[0, 0]  # 첫 번째 시간과 레벨 슬라이스
       
-      # 이미지 생성 (순수 픽셀 데이터만)
-      fig, ax = plt.subplots(figsize=(12, 10), dpi=IMAGE_DPI)
+      # 원본 이미지 크기 결정 (NetCDF dimension 정보 사용)
+      # dimension 이름 후보: dim_x, dim_y, x, y 등
+      width_pixels = None
+      height_pixels = None
+      
+      # dimension 정보에서 크기 추출 시도
+      dim_names = ['dim_x', 'dim_y', 'x', 'y']
+      for dim_name in dim_names:
+        if dim_name in nc.dimensions:
+          if 'x' in dim_name.lower():
+            width_pixels = nc.dimensions[dim_name].size
+          elif 'y' in dim_name.lower():
+            height_pixels = nc.dimensions[dim_name].size
+      
+      # dimension에서 찾지 못한 경우 데이터 shape 사용
+      if width_pixels is None or height_pixels is None:
+        # data.shape는 (height, width) 순서
+        height_pixels = data.shape[0] if height_pixels is None else height_pixels
+        width_pixels = data.shape[1] if width_pixels is None else width_pixels
+      
+      # 픽셀 크기를 인치로 변환 (figsize는 인치 단위)
+      figsize_width = width_pixels / IMAGE_DPI
+      figsize_height = height_pixels / IMAGE_DPI
+      
+      logger.info(f"이미지 크기 설정: {width_pixels}x{height_pixels} 픽셀 (figsize={figsize_width:.2f}x{figsize_height:.2f} 인치)")
+      
+      # 이미지 생성 (원본 크기 그대로)
+      fig, ax = plt.subplots(figsize=(figsize_width, figsize_height), dpi=IMAGE_DPI)
       
       # 좌표 정보가 있는 경우 투영된 플롯 사용
       if lon is not None and lat is not None:
@@ -1073,7 +1099,7 @@ def process_directory(directory_path):
 
 if __name__ == "__main__":
   # 테스트 실행
-    directory_path = "/Users/eunbumkim/Documents/practice/data/NetCDF/20251022013627"
+    directory_path = "/Users/eunbumkim/Documents/practice/data/NetCDF"
     results = process_directory(directory_path)
     print(f"처리 결과: {results}")
 

@@ -425,7 +425,7 @@ def get_image_info(file_id):
         coordinates = None
       
       def compute_coordinates_from_global_attrs(global_attrs):
-        if not PYPROJ_AVAILABLE or not global_attrs:
+        if not PYPROJ_AVAILABLE or not global_attrs or not str(global_attrs).strip():
           return None
         try:
           attrs = global_attrs if isinstance(global_attrs, dict) else json.loads(global_attrs)
@@ -523,7 +523,6 @@ def get_image_info(file_id):
                 
                 # 추출한 좌표를 데이터베이스에 저장 (다음번에는 빠르게 로드)
                 try:
-                  import json
                   connection_for_update = connect_database()
                   cursor_for_update = connection_for_update.cursor()
                   geojson_str = json.dumps(geojson_data, ensure_ascii=False)
@@ -572,7 +571,11 @@ def get_image_info(file_id):
           'filepath': result[7],
           'coordinates': coordinates,
           'file_id': associated_file_id,
-          'global_attributes': json.loads(global_attributes_value) if global_attributes_value else None,
+          'global_attributes': (
+            json.loads(global_attributes_value)
+            if global_attributes_value and str(global_attributes_value).strip().startswith(('{', '['))
+            else global_attributes_value
+          ),
           'dpi': {
             'x': dpi_x,
             'y': dpi_y

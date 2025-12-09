@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NetCDF 데이터 목록</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+
+        h1 {
+            color: white;
+            text-align: center;
+            margin-bottom: 30px;
+            font-size: 2.5em;
+            text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.3);
+        }
+
+        .error-message {
+            background: #ff6b6b;
+            color: white;
+            padding: 15px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            text-align: center;
+        }
+
+        .cards-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
+            gap: 25px;
+            margin-top: 30px;
+        }
+
+        .card {
+            background: white;
+            border-radius: 15px;
+            overflow: hidden;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+            transition: transform 0.3s ease, box-shadow 0.3s ease;
+            cursor: pointer;
+            text-decoration: none;
+            color: inherit;
+            display: block;
+        }
+
+        .card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 15px 40px rgba(0, 0, 0, 0.3);
+        }
+
+        .card-image {
+            width: 100%;
+            height: 200px;
+            object-fit: cover;
+            background: linear-gradient(135deg, #e0e7ff 0%, #c7d2fe 100%);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #666;
+            font-size: 14px;
+        }
+
+        .card-image img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .card-content {
+            padding: 20px;
+        }
+
+        .card-title {
+            font-size: 1.1em;
+            font-weight: 600;
+            color: #333;
+            margin-bottom: 10px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .card-info {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .info-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 0.9em;
+            color: #666;
+        }
+
+        .info-label {
+            font-weight: 500;
+            color: #667eea;
+        }
+
+        .info-value {
+            color: #333;
+            font-weight: 400;
+        }
+
+        .badge {
+            display: inline-block;
+            padding: 4px 10px;
+            border-radius: 12px;
+            font-size: 0.85em;
+            font-weight: 500;
+            background: #e0e7ff;
+            color: #667eea;
+        }
+
+        .no-data {
+            text-align: center;
+            color: white;
+            font-size: 1.2em;
+            margin-top: 50px;
+            padding: 40px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 15px;
+            backdrop-filter: blur(10px);
+        }
+
+        .stats {
+            background: rgba(255, 255, 255, 0.9);
+            padding: 15px 30px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            text-align: center;
+            color: #333;
+            font-size: 1.1em;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🌍 NetCDF 데이터 목록</h1>
+
+        {% if error %}
+        <div class="error-message">
+            ⚠️ 데이터베이스 오류: {{ error }}
+        </div>
+        {% endif %}
+
+        {% if files %}
+        <div class="stats">
+            📊 총 <strong>{{ files|length }}</strong>개의 NetCDF 파일이 있습니다
+        </div>
+
+        <div class="cards-grid">
+            {% for file in files %}
+            <a href="/netcdf/{{ file.id }}" class="card">
+                <div class="card-image">
+                    {% if file.image_path %}
+                        {% if file.image_path.startswith('static/') %}
+                            <img src="/{{ file.image_path }}" alt="{{ file.filename }}" onerror="this.parentElement.innerHTML='📷 이미지 로드 실패'">
+                        {% else %}
+                            <img src="/static/{{ file.image_path }}" alt="{{ file.filename }}" onerror="this.parentElement.innerHTML='📷 이미지 로드 실패'">
+                        {% endif %}
+                    {% else %}
+                        📷 이미지 없음
+                    {% endif %}
+                </div>
+                <div class="card-content">
+                    <div class="card-title" title="{{ file.filename }}">
+                        {{ file.filename }}
+                    </div>
+                    <div class="card-info">
+                        <div class="info-row">
+                            <span class="info-label">위성</span>
+                            <span class="badge">{{ file.satellite or 'N/A' }}</span>
+                        </div>
+                        <div class="info-row">
+                            <span class="info-label">센서</span>
+                            <span class="info-value">{{ file.sensor or 'N/A' }}</span>
+                        </div>
+                        <div class="info-row">
+                            <span class="info-label">데이터 레벨</span>
+                            <span class="info-value">{{ file.data_level or 'N/A' }}</span>
+                        </div>
+                        <div class="info-row">
+                            <span class="info-label">관측 시간</span>
+                            <span class="info-value">
+                                {% if file.observation_datetime %}
+                                    {{ file.observation_datetime.strftime('%Y-%m-%d %H:%M') }}
+                                {% else %}
+                                    N/A
+                                {% endif %}
+                            </span>
+                        </div>
+                        <div class="info-row">
+                            <span class="info-label">영역</span>
+                            <span class="info-value" style="font-size: 0.8em;">
+                                {% if file.lat_min and file.lat_max and file.lon_min and file.lon_max %}
+                                    {{ "%.2f"|format(file.lat_min) }}~{{ "%.2f"|format(file.lat_max) }}°N,
+                                    {{ "%.2f"|format(file.lon_min) }}~{{ "%.2f"|format(file.lon_max) }}°E
+                                {% else %}
+                                    N/A
+                                {% endif %}
+                            </span>
+                        </div>
+                    </div>
+                </div>
+            </a>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="no-data">
+            📭 표시할 NetCDF 데이터가 없습니다.
+        </div>
+        {% endif %}
+    </div>
+</body>
+</html>

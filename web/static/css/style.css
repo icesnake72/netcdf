@@ -1,0 +1,45 @@
+/* static/css/style.css */
+
+html, body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: auto;  /* 스크롤 허용 */
+  background: #f5f5f5;  /* 배경색 추가 */
+}
+
+h1 {
+  padding: 10px;
+}
+
+#map-container {
+  position: relative;   /* 중앙 정렬을 위해 relative로 변경 */
+  width: 1000px;        /* 고정 너비 */
+  height: 1100px;       /* 고정 높이 */
+  margin: 80px auto 40px;  /* 중앙 정렬 (상단 80px, 좌우 auto, 하단 40px) */
+  overflow: hidden;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);  /* 그림자 효과 */
+  border-radius: 8px;   /* 둥근 모서리 */
+}
+
+#map {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1; /* 지도를 하단 레이어로 */
+}
+
+#netcdf-canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2; /* Canvas를 상단 레이어로 */
+  pointer-events: none; /* 클릭은 지도에 전달 */
+  touch-action: none;  /* 터치 이벤트 방지 */
+}

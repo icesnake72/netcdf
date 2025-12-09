@@ -1,0 +1,365 @@
+<!-- templates/netcdf_map.html -->
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NetCDF Canvas Overlay</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      user-select: none;  /* 드래그 시 텍스트 선택 방지 */
+    }
+
+    h1 {
+      margin: 0;
+      padding: 20px;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: white;
+      text-align: center;
+      font-size: 1.8em;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+    }
+
+    /* 컨트롤 패널 */
+    .control-panel {
+      max-width: 1000px;
+      margin: 20px auto 0;
+      padding: 0 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 20px;
+    }
+
+    /* 투명도 컨트롤 */
+    .opacity-control {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      background: white;
+      padding: 10px 20px;
+      border-radius: 8px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+      transition: all 0.3s ease;
+    }
+
+    .opacity-control.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .opacity-label {
+      font-size: 0.9em;
+      font-weight: 600;
+      color: #667eea;
+      white-space: nowrap;
+    }
+
+    .opacity-slider {
+      width: 150px;
+      height: 6px;
+      border-radius: 3px;
+      background: linear-gradient(to right, #e0e7ff, #667eea);
+      outline: none;
+      -webkit-appearance: none;
+      cursor: pointer;
+    }
+
+    .opacity-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #667eea;
+      cursor: pointer;
+      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+      transition: all 0.2s ease;
+    }
+
+    .opacity-slider::-webkit-slider-thumb:hover {
+      background: #5568d3;
+      transform: scale(1.1);
+    }
+
+    .opacity-slider::-moz-range-thumb {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #667eea;
+      cursor: pointer;
+      border: none;
+      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+      transition: all 0.2s ease;
+    }
+
+    .opacity-slider::-moz-range-thumb:hover {
+      background: #5568d3;
+      transform: scale(1.1);
+    }
+
+    .opacity-value {
+      font-size: 0.9em;
+      font-weight: 700;
+      color: #667eea;
+      min-width: 35px;
+      text-align: right;
+    }
+
+    .button-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    /* 줌 레벨 표시 */
+    .zoom-level-display {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: white;
+      padding: 10px 16px;
+      border-radius: 8px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+      font-size: 0.9em;
+      font-weight: 600;
+      color: #667eea;
+    }
+
+    .zoom-level-icon {
+      font-size: 1.2em;
+    }
+
+    .zoom-level-value {
+      font-weight: 700;
+      color: #333;
+    }
+
+    /* 토글 버튼 스타일 */
+    .toggle-btn {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 20px;
+      background: white;
+      border: 2px solid #667eea;
+      border-radius: 8px;
+      color: #667eea;
+      font-size: 1em;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.3s ease;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+    }
+
+    .toggle-btn:hover {
+      background: #f0f4ff;
+      transform: translateY(-2px);
+      box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3);
+    }
+
+    .toggle-btn:active {
+      transform: translateY(0);
+    }
+
+    .toggle-btn.active {
+      background: #667eea;
+      color: white;
+    }
+
+    .toggle-btn.active:hover {
+      background: #5568d3;
+    }
+
+    .btn-icon {
+      font-size: 1.2em;
+      line-height: 1;
+    }
+
+    .btn-text {
+      line-height: 1;
+    }
+
+    /* 줌 컨트롤이 Canvas 위에 표시되도록 */
+    .custom_zoomcontrol {
+      z-index: 3 !important;
+    }
+
+    /* 데이터 정보 패널 */
+    .data-info-panel {
+      position: absolute;
+      bottom: 20px;
+      left: 20px;
+      background: white;
+      padding: 15px 20px;
+      border-radius: 8px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+      z-index: 10;
+      min-width: 300px;
+      max-width: 400px;
+      opacity: 0;
+      transform: translateY(10px);
+      transition: all 0.3s ease;
+      pointer-events: none;
+    }
+
+    .data-info-panel.visible {
+      opacity: 1;
+      transform: translateY(0);
+      pointer-events: auto;
+    }
+
+    .data-info-panel h3 {
+      margin: 0 0 12px 0;
+      font-size: 1.1em;
+      color: #667eea;
+      border-bottom: 2px solid #667eea;
+      padding-bottom: 8px;
+    }
+
+    .data-info-item {
+      display: flex;
+      justify-content: space-between;
+      padding: 6px 0;
+      font-size: 0.9em;
+      border-bottom: 1px solid #f0f0f0;
+    }
+
+    .data-info-item:last-child {
+      border-bottom: none;
+    }
+
+    .data-info-label {
+      font-weight: 600;
+      color: #555;
+    }
+
+    .data-info-value {
+      color: #333;
+      font-weight: 700;
+      text-align: right;
+    }
+
+    .data-info-value.highlight {
+      color: #667eea;
+      font-size: 1.1em;
+    }
+
+    .close-info-btn {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      background: none;
+      border: none;
+      font-size: 1.5em;
+      color: #999;
+      cursor: pointer;
+      transition: color 0.2s ease;
+      padding: 0;
+      width: 30px;
+      height: 30px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .close-info-btn:hover {
+      color: #667eea;
+    }
+  </style>
+</head>
+<body>
+  <h1>NetCDF Canvas Overlay (file_id={{ meta.id }})</h1>
+
+  <!-- 컨트롤 패널 -->
+  <div class="control-panel">
+    <!-- 투명도 슬라이더 (오버레이가 보일 때만 표시) -->
+    <div id="opacity-control" class="opacity-control">
+      <span class="opacity-label">투명도</span>
+      <input
+        type="range"
+        id="opacity-slider"
+        class="opacity-slider"
+        min="0"
+        max="100"
+        value="70"
+        step="1"
+      >
+      <span id="opacity-value" class="opacity-value">70%</span>
+    </div>
+
+    <!-- 버튼 그룹 -->
+    <div class="button-group">
+      <!-- 줌 레벨 표시 -->
+      <div class="zoom-level-display">
+        <span class="zoom-level-icon">🔍</span>
+        <span>줌 레벨:</span>
+        <span class="zoom-level-value" id="zoom-level-value">7</span>
+      </div>
+
+      <button id="toggle-overlay-btn" class="toggle-btn active">
+        <span class="btn-icon">👁️</span>
+        <span class="btn-text">오버레이 숨기기</span>
+      </button>
+    </div>
+  </div>
+
+  <div id="map-container">
+    <div id="map"></div>
+    <canvas id="netcdf-canvas"></canvas>
+
+    <!-- 데이터 정보 표시 패널 -->
+    <div id="data-info-panel" class="data-info-panel">
+      <button class="close-info-btn" onclick="hideDataInfo()">×</button>
+      <h3>📊 데이터 정보</h3>
+      <div class="data-info-item">
+        <span class="data-info-label">위도 (Latitude)</span>
+        <span class="data-info-value" id="info-lat">-</span>
+      </div>
+      <div class="data-info-item">
+        <span class="data-info-label">경도 (Longitude)</span>
+        <span class="data-info-value" id="info-lng">-</span>
+      </div>
+      <div class="data-info-item">
+        <span class="data-info-label">측정값</span>
+        <span class="data-info-value highlight" id="info-value">-</span>
+      </div>
+      <div class="data-info-item">
+        <span class="data-info-label">변수</span>
+        <span class="data-info-value" id="info-variable">-</span>
+      </div>
+      <div class="data-info-item">
+        <span class="data-info-label">관측 시간</span>
+        <span class="data-info-value" id="info-datetime">-</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Flask에서 meta를 그대로 넘겨 JS에서 쓰기 -->
+  <script>
+    const NETCDF_META = {{ meta | tojson }};
+    const NETCDF_FILE_ID = NETCDF_META.id;
+    const NETCDF_VARIABLE_ID = NETCDF_META.variable_id;
+
+    // 중심은 영역 중앙
+    const INITIAL_CENTER = {
+      lat: (NETCDF_META.lat_min + NETCDF_META.lat_max) / 2,
+      lng: (NETCDF_META.lon_min + NETCDF_META.lon_max) / 2
+    };
+
+    // 데이터베이스에서 가져온 실제 이미지 URL 사용
+    const NETCDF_IMAGE_URL = NETCDF_META.image_url || `/static/generated_images/${NETCDF_FILE_ID}/overlay.png`;
+
+    console.log('이미지 URL:', NETCDF_IMAGE_URL);
+  </script>
+
+  <!-- Kakao Maps v2 (문서에 나오는 기본 주소) -->
+  <script src="//dapi.kakao.com/v2/maps/sdk.js?appkey=937051c9c5046c28782dfefe1ef93f3e"></script>
+
+  <!-- 우리 JS -->
+  <script src="{{ url_for('static', filename='js/netcdf_canvas.js') }}"></script>
+</body>
+</html>

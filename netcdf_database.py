@@ -11,7 +11,10 @@ import logging
 import re
 import json
 import os
+import mercantile
+from PIL import Image
 import numpy as np
+from typing import Optional
 from config import DB_CONFIG, IMAGE_FORMAT, IMAGE_DPI, GENERATE_IMAGES
 
 try:
@@ -167,6 +170,127 @@ def parse_filename(filename):
   }
 
 
+def _normalize_datetime_string(value: str) -> Optional[datetime]:
+  """문자열을 datetime 객체로 변환합니다."""
+  if not value:
+    return None
+  value = value.strip()
+  if not value:
+    return None
+  # ISO 8601에서 'T'와 'Z' 처리
+  if value.endswith('Z'):
+    value = value[:-1]
+  value = value.replace('T', ' ')
+  datetime_formats = [
+    "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%d %H:%M",
+    "%Y%m%d%H%M%S",
+    "%Y%m%d%H%M",
+    "%Y/%m/%d %H:%M:%S",
+    "%Y/%m/%d %H:%M"
+  ]
+  for fmt in datetime_formats:
+    try:
+      return datetime.strptime(value, fmt)
+    except ValueError:
+      continue
+  return None
+
+
+def _normalize_datetime(value) -> Optional[datetime]:
+  """다양한 타입의 시간을 datetime 객체로 정규화합니다."""
+  if value is None:
+    return None
+  if isinstance(value, datetime):
+    return value
+  if isinstance(value, (int, float)):
+    # UNIX timestamp 가정
+    try:
+      return datetime.fromtimestamp(value)
+    except (OverflowError, OSError):
+      return None
+  if hasattr(value, 'strftime'):
+    # cftime 등
+    try:
+      return datetime.strptime(value.strftime("%Y-%m-%d %H:%M:%S"), "%Y-%m-%d %H:%M:%S")
+    except Exception:
+      pass
+  return _normalize_datetime_string(str(value))
+
+
+def _format_datetime_for_db(value: datetime) -> str:
+  return value.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def extract_time_range(nc):
+  """
+  NetCDF 파일에서 데이터 시작/종료 시간을 추출합니다.
+  
+  Returns:
+    tuple[str, str] | None: (data_start, data_end)
+  """
+  # 1) 글로벌 속성에서 찾기
+  attr_pairs = [
+    ('time_coverage_start', 'time_coverage_end'),
+    ('start_time', 'end_time'),
+    ('time_begin', 'time_end'),
+    ('begin_time', 'end_time'),
+    ('valid_min', 'valid_max'),
+    ('scan_start_time', 'scan_end_time'),
+    ('observation_start_time', 'observation_end_time')
+  ]
+  for attr_start, attr_end in attr_pairs:
+    start_raw = getattr(nc, attr_start, None)
+    end_raw = getattr(nc, attr_end, None)
+    start_dt = _normalize_datetime(start_raw)
+    end_dt = _normalize_datetime(end_raw)
+    if start_dt and end_dt:
+      return (_format_datetime_for_db(start_dt), _format_datetime_for_db(end_dt))
+  
+  # 2) 시간 변수에서 찾기
+  time_var_candidates = [
+    'time', 'scan_time', 'observation_time', 't', 'line_time',
+    'record_time'
+  ]
+  for var_name in time_var_candidates:
+    if var_name not in nc.variables:
+      continue
+    var = nc.variables[var_name]
+    try:
+      data = var[:]
+      if hasattr(data, 'compressed'):
+        data = data.compressed()
+      data = np.array(data).flatten()
+      if data.size == 0:
+        continue
+      units = getattr(var, 'units', None)
+      if units:
+        calendar = getattr(var, 'calendar', 'standard')
+        try:
+          dates = netCDF4.num2date(
+            data,
+            units=units,
+            calendar=calendar,
+            only_use_cftime_datetimes=False
+          )
+        except Exception:
+          continue
+        normalized_dates = [_normalize_datetime(dt) for dt in dates]
+      else:
+        normalized_dates = [_normalize_datetime(val) for val in data]
+      normalized_dates = [dt for dt in normalized_dates if dt]
+      if not normalized_dates:
+        continue
+      start_dt = min(normalized_dates)
+      end_dt = max(normalized_dates)
+      return (_format_datetime_for_db(start_dt), _format_datetime_for_db(end_dt))
+    except Exception as e:
+      logger.debug(f"시간 변수 '{var_name}' 처리 실패: {e}")
+      continue
+  
+  return None
+
+
 def extract_netcdf_metadata(filepath):
   """
   NetCDF 파일에서 메타데이터를 추출합니다.
@@ -179,12 +303,18 @@ def extract_netcdf_metadata(filepath):
   """
   metadata = {
     'file_size': None,
+    'data_start': None,
+    'data_end': None,
     'variable_count': 0,
     'dimension_count': 0,
     'variables': [],
-    'dimensions': [],
+    'dimensions': {},
     'global_attributes': {},
-    'has_coordinates': False
+    'has_coordinates': False,
+    'lat_min': None,
+    'lat_max': None,
+    'lon_min': None,
+    'lon_max': None
   }
   
   # 파일 크기
@@ -232,6 +362,25 @@ def extract_netcdf_metadata(filepath):
       metadata['has_coordinates'] = any(
         coord in nc.variables for coord in coord_vars
       )
+      
+      bounds_info = get_coordinate_bounds(nc)
+      if bounds_info:
+        metadata['lon_min'] = bounds_info.get('lon_min')
+        metadata['lon_max'] = bounds_info.get('lon_max')
+        metadata['lat_min'] = bounds_info.get('lat_min')
+        metadata['lat_max'] = bounds_info.get('lat_max')
+        if metadata['has_coordinates'] is False:
+          metadata['has_coordinates'] = None not in (
+            metadata['lat_min'],
+            metadata['lat_max'],
+            metadata['lon_min'],
+            metadata['lon_max']
+          )
+      
+      # 데이터 시간 범위 추출
+      time_range = extract_time_range(nc)
+      if time_range:
+        metadata['data_start'], metadata['data_end'] = time_range
       
       # 데이터 시간 범위 (가능한 경우)
       # TODO: 파일 내용에서 시간 정보 추출
@@ -348,13 +497,71 @@ def extract_coordinates_from_attributes(nc):
     return None
 
 
+def lcc_to_latlon_manual(x, y, lat_0, lon_0, lat_1, lat_2):
+  """
+  Lambert Conformal Conic 투영 좌표를 위경도로 수동 변환 (pyproj 없이)
+
+  Args:
+    x, y: 투영 좌표 (미터)
+    lat_0: 원점 위도 (degrees)
+    lon_0: 중앙 경도 (degrees)
+    lat_1, lat_2: 표준 위선 (degrees)
+
+  Returns:
+    tuple: (경도, 위도) in degrees
+  """
+  import math
+
+  # GRS80 타원체 상수
+  a = 6378137.0  # 장반경 (미터)
+  e = 0.0818191910428  # 이심률
+
+  # 라디안 변환
+  lat_0_rad = math.radians(lat_0)
+  lon_0_rad = math.radians(lon_0)
+  lat_1_rad = math.radians(lat_1)
+  lat_2_rad = math.radians(lat_2)
+
+  # 중간 계산
+  m1 = math.cos(lat_1_rad) / math.sqrt(1 - e**2 * math.sin(lat_1_rad)**2)
+  m2 = math.cos(lat_2_rad) / math.sqrt(1 - e**2 * math.sin(lat_2_rad)**2)
+
+  t0 = math.tan(math.pi/4 - lat_0_rad/2) / ((1 - e*math.sin(lat_0_rad)) / (1 + e*math.sin(lat_0_rad)))**(e/2)
+  t1 = math.tan(math.pi/4 - lat_1_rad/2) / ((1 - e*math.sin(lat_1_rad)) / (1 + e*math.sin(lat_1_rad)))**(e/2)
+  t2 = math.tan(math.pi/4 - lat_2_rad/2) / ((1 - e*math.sin(lat_2_rad)) / (1 + e*math.sin(lat_2_rad)))**(e/2)
+
+  n = (math.log(m1) - math.log(m2)) / (math.log(t1) - math.log(t2))
+  F = m1 / (n * t1**n)
+  rho_0 = a * F * t0**n
+
+  # 극좌표
+  rho = math.sqrt(x**2 + (rho_0 - y)**2) * (1 if n > 0 else -1)
+  theta = math.atan2(x, rho_0 - y)
+
+  # 위도 계산 (반복법)
+  t = (rho / (a * F))**(1/n)
+  lat_rad = math.pi/2 - 2 * math.atan(t)
+
+  for _ in range(10):  # 반복 계산
+    lat_prev = lat_rad
+    factor = ((1 - e*math.sin(lat_rad)) / (1 + e*math.sin(lat_rad)))**(e/2)
+    lat_rad = math.pi/2 - 2 * math.atan(t * factor)
+    if abs(lat_rad - lat_prev) < 1e-10:
+      break
+
+  # 경도 계산
+  lon_rad = theta / n + lon_0_rad
+
+  return math.degrees(lon_rad), math.degrees(lat_rad)
+
+
 def transform_lambert_corners_to_latlon(nc):
   """
   Lambert Conformal Conic 투영 정보를 사용해 4개 모서리를 위경도로 변환합니다.
-  
+
   Args:
     nc: netCDF4.Dataset 객체
-  
+
   Returns:
     dict | None: {
       'corner_points': [{'name': 'SW', 'lat': float, 'lng': float}, ...],
@@ -362,10 +569,9 @@ def transform_lambert_corners_to_latlon(nc):
       'center': {'lat': float, 'lng': float}
     } 또는 변환 불가 시 None
   """
-  if not PYPROJ_AVAILABLE:
-    logger.warning("pyproj 미설치로 Lambert 투영 좌표를 변환할 수 없습니다.")
-    return None
-  
+  # pyproj 사용 여부와 상관없이 수동 변환 함수 사용
+  use_manual = True
+
   required_attrs = [
     'standard_parallel1', 'standard_parallel2',
     'origin_latitude', 'central_meridian',
@@ -374,64 +580,81 @@ def transform_lambert_corners_to_latlon(nc):
     'lower_left_easting', 'lower_left_northing',
     'lower_right_easting', 'lower_right_northing'
   ]
-  
+
   if not all(hasattr(nc, attr) for attr in required_attrs):
     logger.debug("Lambert 투영 변환에 필요한 메타데이터가 부족합니다.")
     return None
-  
+
   try:
     lat_1 = float(getattr(nc, 'standard_parallel1'))
     lat_2 = float(getattr(nc, 'standard_parallel2'))
     lat_0 = float(getattr(nc, 'origin_latitude'))
     lon_0 = float(getattr(nc, 'central_meridian'))
-    x_0 = float(getattr(nc, 'false_easting', 0.0))
-    y_0 = float(getattr(nc, 'false_northing', 0.0))
-    
-    ellipsoid = None
-    if hasattr(nc, 'ellipsoid_name'):
-      ellipsoid = getattr(nc, 'ellipsoid_name')
-    
-    proj_params = {
-      'proj': 'lcc',
-      'lat_1': lat_1,
-      'lat_2': lat_2,
-      'lat_0': lat_0,
-      'lon_0': lon_0,
-      'x_0': x_0,
-      'y_0': y_0,
-      'units': 'm'
-    }
-    
-    if ellipsoid:
-      proj_params['ellps'] = ellipsoid.lower()
-    else:
-      proj_params['ellps'] = 'GRS80'
-    
-    lcc_crs = CRS.from_dict(proj_params)
-    geographic_crs = CRS.from_epsg(4326)
-    transformer = Transformer.from_crs(lcc_crs, geographic_crs, always_xy=True)
-    
+
     corner_names = {
       'SW': ('lower_left_easting', 'lower_left_northing'),
       'NW': ('upper_left_easting', 'upper_left_northing'),
       'NE': ('upper_right_easting', 'upper_right_northing'),
       'SE': ('lower_right_easting', 'lower_right_northing')
     }
-    
+
     corner_points = []
-    for name, (x_attr, y_attr) in corner_names.items():
-      x_val = float(getattr(nc, x_attr))
-      y_val = float(getattr(nc, y_attr))
-      lon, lat = transformer.transform(x_val, y_val)
-      corner_points.append({
-        'name': name,
-        'lat': float(lat),
-        'lng': float(lon)
-      })
-    
+
+    # pyproj 사용 또는 수동 변환
+    if PYPROJ_AVAILABLE and not use_manual:
+      # pyproj 사용
+      x_0 = float(getattr(nc, 'false_easting', 0.0))
+      y_0 = float(getattr(nc, 'false_northing', 0.0))
+
+      ellipsoid = None
+      if hasattr(nc, 'ellipsoid_name'):
+        ellipsoid = getattr(nc, 'ellipsoid_name')
+
+      proj_params = {
+        'proj': 'lcc',
+        'lat_1': lat_1,
+        'lat_2': lat_2,
+        'lat_0': lat_0,
+        'lon_0': lon_0,
+        'x_0': x_0,
+        'y_0': y_0,
+        'units': 'm'
+      }
+
+      if ellipsoid:
+        proj_params['ellps'] = ellipsoid.lower()
+      else:
+        proj_params['ellps'] = 'GRS80'
+
+      lcc_crs = CRS.from_dict(proj_params)
+      geographic_crs = CRS.from_epsg(4326)
+      transformer = Transformer.from_crs(lcc_crs, geographic_crs, always_xy=True)
+
+      for name, (x_attr, y_attr) in corner_names.items():
+        x_val = float(getattr(nc, x_attr))
+        y_val = float(getattr(nc, y_attr))
+        lon, lat = transformer.transform(x_val, y_val)
+        corner_points.append({
+          'name': name,
+          'lat': float(lat),
+          'lng': float(lon)
+        })
+    else:
+      # 수동 변환 사용 (pyproj 없어도 작동)
+      logger.info("수동 Lambert 투영 변환 사용")
+      for name, (x_attr, y_attr) in corner_names.items():
+        x_val = float(getattr(nc, x_attr))
+        y_val = float(getattr(nc, y_attr))
+        lon, lat = lcc_to_latlon_manual(x_val, y_val, lat_0, lon_0, lat_1, lat_2)
+        corner_points.append({
+          'name': name,
+          'lat': float(lat),
+          'lng': float(lon)
+        })
+
     lats = [pt['lat'] for pt in corner_points]
     lngs = [pt['lng'] for pt in corner_points]
-    
+
     bounds = {
       'sw': {'lat': min(lats), 'lng': min(lngs)},
       'ne': {'lat': max(lats), 'lng': max(lngs)}
@@ -440,16 +663,182 @@ def transform_lambert_corners_to_latlon(nc):
       'lat': sum(lats) / len(lats),
       'lng': sum(lngs) / len(lngs)
     }
-    
+
+    logger.info(f"✅ Lambert 투영 변환 성공 (수동): lon=[{min(lngs):.4f}, {max(lngs):.4f}], lat=[{min(lats):.4f}, {max(lats):.4f}]")
+
     return {
       'corner_points': corner_points,
       'bounds': bounds,
       'center': center
     }
-  
+
   except Exception as e:
     logger.warning(f"Lambert 투영 좌표 변환 실패: {e}")
+    import traceback
+    logger.warning(f"스택 트레이스: {traceback.format_exc()}")
     return None
+
+
+def get_coordinate_bounds(nc):
+  """
+  NetCDF 파일에서 위경도 범위를 계산합니다.
+  
+  Args:
+    nc: netCDF4.Dataset 객체
+  
+  Returns:
+    dict: {
+      'lon_min': float | None,
+      'lon_max': float | None,
+      'lat_min': float | None,
+      'lat_max': float | None,
+      'corner_points': list | None,
+      'center': {'lat': float, 'lng': float} | None
+    }
+  """
+  lon_min = lon_max = lat_min = lat_max = None
+  corner_points = None
+  center_override = None
+  
+  lon, lat = extract_coordinates(nc)
+  
+  if lon is not None and lat is not None:
+    logger.info(f"변수에서 좌표 추출 성공 - lon.shape={lon.shape}, lat.shape={lat.shape}")
+    try:
+      if len(getattr(lon, 'shape', ())) == 1 and len(getattr(lat, 'shape', ())) == 1:
+        lon_min = float(np.min(lon))
+        lon_max = float(np.max(lon))
+        lat_min = float(np.min(lat))
+        lat_max = float(np.max(lat))
+        corner_points = [
+          {'name': 'SW', 'lat': lat_min, 'lng': lon_min},
+          {'name': 'NW', 'lat': lat_max, 'lng': lon_min},
+          {'name': 'NE', 'lat': lat_max, 'lng': lon_max},
+          {'name': 'SE', 'lat': lat_min, 'lng': lon_max}
+        ]
+      elif len(getattr(lon, 'shape', ())) == 2 and len(getattr(lat, 'shape', ())) == 2:
+        lon_min = float(np.min(lon))
+        lon_max = float(np.max(lon))
+        lat_min = float(np.min(lat))
+        lat_max = float(np.max(lat))
+        corner_points = [
+          {'name': 'SW', 'lat': float(np.min(lat)), 'lng': float(np.min(lon))},
+          {'name': 'NW', 'lat': float(np.max(lat)), 'lng': float(np.min(lon))},
+          {'name': 'NE', 'lat': float(np.max(lat)), 'lng': float(np.max(lon))},
+          {'name': 'SE', 'lat': float(np.min(lat)), 'lng': float(np.max(lon))}
+        ]
+      else:
+        logger.warning(f"⚠️ 지원하지 않는 좌표 형식: lon.shape={getattr(lon, 'shape', None)}, lat.shape={getattr(lat, 'shape', None)}")
+    except Exception as e:
+      logger.warning(f"⚠️ 좌표 처리 중 오류: {e}")
+  
+  if lon_min is None or lon_max is None or lat_min is None or lat_max is None:
+    logger.info("변수 좌표를 사용하지 못해 Lambert 투영 메타데이터 기반 변환 시도")
+    lcc_result = transform_lambert_corners_to_latlon(nc)
+    if lcc_result:
+      lon_min = lcc_result['bounds']['sw']['lng']
+      lon_max = lcc_result['bounds']['ne']['lng']
+      lat_min = lcc_result['bounds']['sw']['lat']
+      lat_max = lcc_result['bounds']['ne']['lat']
+      corner_points = lcc_result['corner_points']
+      center_override = lcc_result['center']
+      logger.info(f"✅ Lambert 투영 변환 성공: lon=[{lon_min}, {lon_max}], lat=[{lat_min}, {lat_max}]")
+    else:
+      logger.info("Lambert 변환 실패, 글로벌 속성에서 기본 범위 추출 시도")
+      bounds = extract_coordinates_from_attributes(nc)
+      if bounds:
+        lon_min, lon_max, lat_min, lat_max = bounds
+        logger.info(f"✅ 글로벌 속성에서 좌표 추출 성공: lon=[{lon_min}, {lon_max}], lat=[{lat_min}, {lat_max}]")
+        corner_points = [
+          {'name': 'SW', 'lat': lat_min, 'lng': lon_min},
+          {'name': 'NW', 'lat': lat_max, 'lng': lon_min},
+          {'name': 'NE', 'lat': lat_max, 'lng': lon_max},
+          {'name': 'SE', 'lat': lat_min, 'lng': lon_max}
+        ]
+      else:
+        logger.warning("⚠️ 좌표 정보를 찾을 수 없습니다.")
+  
+  center = center_override
+  if center is None and None not in (lat_min, lat_max, lon_min, lon_max):
+    center = {
+      'lat': (lat_min + lat_max) / 2,
+      'lng': (lon_min + lon_max) / 2
+    }
+  
+  return {
+    'lon_min': lon_min,
+    'lon_max': lon_max,
+    'lat_min': lat_min,
+    'lat_max': lat_max,
+    'corner_points': corner_points,
+    'center': center
+  }
+  
+  
+def latlon_to_webmercator(lon, lat):
+  """WGS84 → Web Mercator 좌표계 변환"""
+  x = lon * 20037508.34 / 180
+  y = np.log(np.tan((90 + lat) * np.pi / 360)) * 6378137
+  return x, y
+
+
+def create_map_tiles(base_png_path, bounds, tile_base_path, min_zoom=4, max_zoom=10):
+  """
+  PNG 이미지로부터 XYZ 타일을 생성합니다.
+
+  Args:
+      base_png_path (str): 원본 PNG 경로
+      bounds (dict): 위경도 범위 {lon_min, lon_max, lat_min, lat_max}
+      tile_base_path (str): 타일 저장 base 경로
+      min_zoom (int): 최소 줌 레벨
+      max_zoom (int): 최대 줌 레벨
+  """
+  img = Image.open(base_png_path).convert("RGBA")
+  W, H = img.size
+
+  lon_min = bounds["lon_min"]
+  lon_max = bounds["lon_max"]
+  lat_min = bounds["lat_min"]
+  lat_max = bounds["lat_max"]
+
+  # Web Mercator 변환
+  x_min, y_min = latlon_to_webmercator(lon_min, lat_min)
+  x_max, y_max = latlon_to_webmercator(lon_max, lat_max)
+
+  print(f"[TILE] WebMerc bounds: {x_min},{y_min} → {x_max},{y_max}")
+
+  for z in range(min_zoom, max_zoom + 1):
+    # 타일 전체 XY 범위 계산
+    tiles = mercantile.tiles(lon_min, lat_min, lon_max, lat_max, z)
+
+    for t in tiles:
+      # 타일 실제 경계(좌표계)
+      tile_bounds = mercantile.bounds(t)
+      tx_min, ty_min = latlon_to_webmercator(tile_bounds.west, tile_bounds.south)
+      tx_max, ty_max = latlon_to_webmercator(tile_bounds.east, tile_bounds.north)
+
+      # 원본 이미지에서 잘라낼 범위 계산
+      # linear interpolation
+      def transform_x(v): return (v - x_min) / (x_max - x_min) * W
+      def transform_y(v): return (y_max - v) / (y_max - y_min) * H
+
+      px_min = int(transform_x(tx_min))
+      px_max = int(transform_x(tx_max))
+      py_min = int(transform_y(ty_max))
+      py_max = int(transform_y(ty_min))
+
+      cropped = img.crop((px_min, py_min, px_max, py_max)).resize((256, 256))
+
+      # 저장 경로
+      out_dir = Path(tile_base_path) / str(z) / str(t.x)
+      out_dir.mkdir(parents=True, exist_ok=True)
+
+      out_path = out_dir / f"{t.y}.png"
+      cropped.save(out_path)
+
+    print(f"[TILE] Zoom level {z} 생성 완료")
+
+  print("[TILE] 전체 타일 생성 완료")
 
 
 def generate_map_overlay_image(filepath, output_path):
@@ -625,92 +1014,35 @@ def extract_geojson_from_netcdf(filepath):
     with netCDF4.Dataset(filepath, 'r') as nc:
       logger.info(f"NetCDF 파일 열기 성공: {filepath}")
       
-      lon_min = lon_max = lat_min = lat_max = None
-      corner_points = None
-      center_override = None
+      bounds_info = get_coordinate_bounds(nc)
+      if not bounds_info:
+        logger.warning(f"⚠️ 좌표 정보를 찾을 수 없습니다: {filepath}")
+        return None
       
-      # 1단계: 변수에서 좌표 추출 시도
-      lon, lat = extract_coordinates(nc)
+      lon_min = bounds_info.get('lon_min')
+      lon_max = bounds_info.get('lon_max')
+      lat_min = bounds_info.get('lat_min')
+      lat_max = bounds_info.get('lat_max')
       
-      if lon is not None and lat is not None:
-        logger.info(f"변수에서 좌표 추출 성공 - lon.shape={lon.shape}, lat.shape={lat.shape}")
-        
-        # 1D 또는 2D 좌표 처리
-        try:
-          if len(lon.shape) == 1 and len(lat.shape) == 1:
-            # 1D 좌표: 그리드 범위 계산
-            lon_min = float(np.min(lon))
-            lon_max = float(np.max(lon))
-            lat_min = float(np.min(lat))
-            lat_max = float(np.max(lat))
-            logger.info(f"1D 좌표 처리: lon=[{lon_min}, {lon_max}], lat=[{lat_min}, {lat_max}]")
-            corner_points = [
-              {'name': 'SW', 'lat': lat_min, 'lng': lon_min},
-              {'name': 'NW', 'lat': lat_max, 'lng': lon_min},
-              {'name': 'NE', 'lat': lat_max, 'lng': lon_max},
-              {'name': 'SE', 'lat': lat_min, 'lng': lon_max}
-            ]
-          elif len(lon.shape) == 2 and len(lat.shape) == 2:
-            # 2D 좌표: 전체 범위 계산
-            lon_min = float(np.min(lon))
-            lon_max = float(np.max(lon))
-            lat_min = float(np.min(lat))
-            lat_max = float(np.max(lat))
-            logger.info(f"2D 좌표 처리: lon=[{lon_min}, {lon_max}], lat=[{lat_min}, {lat_max}]")
-            corner_points = [
-              {'name': 'SW', 'lat': float(np.min(lat)), 'lng': float(np.min(lon))},
-              {'name': 'NW', 'lat': float(np.max(lat)), 'lng': float(np.min(lon))},
-              {'name': 'NE', 'lat': float(np.max(lat)), 'lng': float(np.max(lon))},
-              {'name': 'SE', 'lat': float(np.min(lat)), 'lng': float(np.max(lon))}
-            ]
-          else:
-            logger.warning(f"⚠️ 지원하지 않는 좌표 형식: lon.shape={lon.shape}, lat.shape={lat.shape}")
-        except Exception as e:
-          logger.warning(f"⚠️ 좌표 처리 중 오류: {e}")
-      
-      # 2단계: 변수에서 좌표를 찾지 못한 경우 글로벌 속성에서 추출 시도
-      if lon_min is None or lon_max is None or lat_min is None or lat_max is None:
-        logger.info("변수 좌표를 사용하지 못해 Lambert 투영 메타데이터 기반 변환 시도")
-        lcc_result = transform_lambert_corners_to_latlon(nc)
-        if lcc_result:
-          lon_min = lcc_result['bounds']['sw']['lng']
-          lon_max = lcc_result['bounds']['ne']['lng']
-          lat_min = lcc_result['bounds']['sw']['lat']
-          lat_max = lcc_result['bounds']['ne']['lat']
-          corner_points = lcc_result['corner_points']
-          center_override = lcc_result['center']
-          logger.info(f"✅ Lambert 투영 변환 성공: lon=[{lon_min}, {lon_max}], lat=[{lat_min}, {lat_max}]")
-        else:
-          logger.info("Lambert 변환 실패, 글로벌 속성에서 기본 범위 추출 시도")
-          bounds = extract_coordinates_from_attributes(nc)
-          if bounds:
-            lon_min, lon_max, lat_min, lat_max = bounds
-            logger.info(f"✅ 글로벌 속성에서 좌표 추출 성공: lon=[{lon_min}, {lon_max}], lat=[{lat_min}, {lat_max}]")
-            corner_points = [
-              {'name': 'SW', 'lat': lat_min, 'lng': lon_min},
-              {'name': 'NW', 'lat': lat_max, 'lng': lon_min},
-              {'name': 'NE', 'lat': lat_max, 'lng': lon_max},
-              {'name': 'SE', 'lat': lat_min, 'lng': lon_max}
-            ]
-          else:
-            logger.warning(f"⚠️ 좌표 정보를 찾을 수 없습니다: {filepath}")
-            return None
+      if None in (lon_min, lon_max, lat_min, lat_max):
+        logger.warning(f"⚠️ 좌표 범위가 충분하지 않습니다: {filepath}")
+        return None
       
       logger.info(f"✅ 좌표 범위 추출 완료: lon=[{lon_min}, {lon_max}], lat=[{lat_min}, {lat_max}]")
       
-      if not corner_points:
-        corner_points = [
-          {'name': 'SW', 'lat': lat_min, 'lng': lon_min},
-          {'name': 'NW', 'lat': lat_max, 'lng': lon_min},
-          {'name': 'NE', 'lat': lat_max, 'lng': lon_max},
-          {'name': 'SE', 'lat': lat_min, 'lng': lon_max}
-        ]
+      corner_points = bounds_info.get('corner_points') or [
+        {'name': 'SW', 'lat': lat_min, 'lng': lon_min},
+        {'name': 'NW', 'lat': lat_max, 'lng': lon_min},
+        {'name': 'NE', 'lat': lat_max, 'lng': lon_max},
+        {'name': 'SE', 'lat': lat_min, 'lng': lon_max}
+      ]
       
       polygon_coords = [[pt['lng'], pt['lat']] for pt in corner_points]
       polygon_coords.append(polygon_coords[0])
       
-      center_lat = center_override['lat'] if center_override else (lat_min + lat_max) / 2
-      center_lng = center_override['lng'] if center_override else (lon_min + lon_max) / 2
+      center_info = bounds_info.get('center')
+      center_lat = center_info['lat'] if center_info else (lat_min + lat_max) / 2
+      center_lng = center_info['lng'] if center_info else (lon_min + lon_max) / 2
       
       # GeoJSON 형식으로 반환 (Polygon)
       geojson = {
@@ -831,20 +1163,35 @@ def insert_file_data(connection, filepath):
     
     cursor = connection.cursor()
     
-    # 컬럼 존재 여부 확인 (메타데이터 컬럼)
-    cursor.execute("SHOW COLUMNS FROM netcdf_files LIKE 'file_size'")
-    has_metadata_columns = cursor.fetchone() is not None
+    # 최신 테이블 스키마 여부 확인 (data_start 컬럼 존재 여부)
+    cursor.execute("SHOW COLUMNS FROM netcdf_files LIKE 'data_start'")
+    has_extended_columns = cursor.fetchone() is not None
     
-    if has_metadata_columns:
-      # 메타데이터 컬럼이 있는 경우
+    variables_json = json.dumps(metadata['variables']) if metadata['variables'] else None
+    dimensions_json = json.dumps(metadata['dimensions']) if metadata['dimensions'] else None
+    global_attrs_json = json.dumps(metadata['global_attributes']) if metadata['global_attributes'] else None
+    
+    if has_extended_columns:
       query = """
         INSERT INTO netcdf_files (
-          filename, filepath, satellite, sensor, data_level, 
-          variable_id, region_code, region_name, 
+          filename, filepath, satellite, sensor, data_level,
+          variable_id, region_code, region_name,
           observation_datetime, observation_date, observation_time,
-          file_size, variables, dimensions, global_attributes,
-          variable_count, dimension_count, has_coordinates
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+          file_size, data_start, data_end,
+          variables, dimensions, global_attributes,
+          variable_count, dimension_count, has_coordinates,
+          has_preview, tile_generated, tile_base_path, tile_min_zoom, tile_max_zoom,
+          preview_count, lat_min, lat_max, lon_min, lon_max
+        ) VALUES (
+          %s, %s, %s, %s, %s,
+          %s, %s, %s,
+          %s, %s, %s,
+          %s, %s, %s,
+          %s, %s, %s,
+          %s, %s, %s,
+          %s, %s, %s, %s, %s,
+          %s, %s, %s, %s, %s
+        )
       """
       
       values = (
@@ -860,15 +1207,27 @@ def insert_file_data(connection, filepath):
         data['observation_date'],
         data['observation_time'],
         metadata['file_size'],
-        json.dumps(metadata['variables']) if metadata['variables'] else None,
-        json.dumps(metadata['dimensions']) if metadata['dimensions'] else None,
-        json.dumps(metadata['global_attributes']) if metadata['global_attributes'] else None,
+        metadata.get('data_start'),
+        metadata.get('data_end'),
+        variables_json,
+        dimensions_json,
+        global_attrs_json,
         metadata['variable_count'],
         metadata['dimension_count'],
-        metadata['has_coordinates']
+        metadata['has_coordinates'],
+        False,
+        False,
+        None,
+        None,
+        None,
+        0,
+        metadata.get('lat_min'),
+        metadata.get('lat_max'),
+        metadata.get('lon_min'),
+        metadata.get('lon_max')
       )
     else:
-      # 메타데이터 컬럼이 없는 경우 (기존 방식)
+      # 구버전 테이블 호환
       query = """
         INSERT INTO netcdf_files (
           filename, filepath, satellite, sensor, data_level, 
@@ -896,8 +1255,6 @@ def insert_file_data(connection, filepath):
     file_id = cursor.lastrowid
     cursor.close()
     
-    logger.info(f"파일 삽입 성공: {filename} (변수: {metadata['variable_count']}개, file_id: {file_id})")
-    
     # 이미지 생성 및 저장
     if file_id and GENERATE_IMAGES and MATPLOTLIB_AVAILABLE:
       try:
@@ -918,6 +1275,11 @@ def insert_file_data(connection, filepath):
         
         # GeoJSON 데이터도 추출
         geojson_data = extract_geojson_from_netcdf(filepath)
+        
+        tile_base_path = None
+        tile_generated = False
+        tile_min_zoom = 4
+        tile_max_zoom = 10
         
         if image_info:
           # 이미지 정보를 데이터베이스에 저장
@@ -957,11 +1319,45 @@ def insert_file_data(connection, filepath):
               if not image_id:
                 logger.warning(f"image_id가 없음")
             
+            # 타일 생성 (좌표 정보와 이미지가 있는 경우)
+            if all(metadata.get(key) is not None for key in ['lon_min', 'lon_max', 'lat_min', 'lat_max']):
+              tile_base_path = f"static/tiles/{file_id}/{data['variable_id']}"
+              try:
+                create_map_tiles(
+                  image_path,
+                  {
+                    "lon_min": metadata["lon_min"],
+                    "lon_max": metadata["lon_max"],
+                    "lat_min": metadata["lat_min"],
+                    "lat_max": metadata["lat_max"]
+                  },
+                  tile_base_path,
+                  min_zoom=tile_min_zoom,
+                  max_zoom=tile_max_zoom
+                )
+                tile_generated = True
+                logger.info(f"타일 생성 완료: base_path={tile_base_path}")
+              except Exception as e:
+                logger.error(f"타일 생성 실패 (file_id={file_id}): {e}")
+            
             # 파일 테이블의 has_preview 업데이트
             cursor.execute(
               "UPDATE netcdf_files SET has_preview = TRUE, preview_count = 1 WHERE id = %s",
               (file_id,)
             )
+            
+            if tile_base_path:
+              cursor.execute(
+                """
+                  UPDATE netcdf_files
+                  SET tile_base_path = %s,
+                      tile_generated = %s,
+                      tile_min_zoom = %s,
+                      tile_max_zoom = %s
+                  WHERE id = %s
+                """,
+                (tile_base_path, int(tile_generated), tile_min_zoom, tile_max_zoom, file_id)
+              )
             connection.commit()
             cursor.close()
             
@@ -1103,6 +1499,7 @@ if __name__ == "__main__":
     results = process_directory(directory_path)
     print(f"처리 결과: {results}")
 
+
 '''
 '["image_pixel_values"]'
 {
@@ -1147,5 +1544,14 @@ if __name__ == "__main__":
 
 
 '269', 'gk2aamile1bsw038ko020lc202510171554.nc', '/Users/eunbumkim/Documents/practice/data/NetCDF/gk2aamile1bsw038ko020lc202510171554.nc', 'gk2a', 'ami', 'le1b', 'sw038', 'ko020', 'lc', '2025-10-17 15:54:00', '2025-10-17', '15:54:00', '2025-10-28 06:34:48', '1632407', NULL, NULL, '[\"image_pixel_values\"]', '{\"dim_y\": {\"size\": 900, \"isunlimited\": false}, \"dim_x\": {\"size\": 900, \"isunlimited\": false}}', '{\"projection_type\": \"lambert_conformal_conic\", \"standard_parallel1\": \"30.0\", \"standard_parallel2\": \"60.0\", \"origin_latitude\": \"38.0\", \"central_meridian\": \"126.0\", \"false_easting\": \"0.0\", \"false_northing\": \"0.0\", \"pixel_size\": \"2000.0\", \"upper_left_easting\": \"-899000.0\", \"upper_left_northing\": \"899000.0\", \"upper_right_easting\": \"899000.0\", \"upper_right_northing\": \"899000.0\", \"lower_left_easting\": \"-899000.0\", \"lower_left_northing\": \"-899000.0\", \"lower_right_easting\": \"899000.0\", \"lower_right_northing\": \"-899000.0\", \"_CoordinateTransformType\": \"0.0\", \"_CoordinateAxisTypes\": \"0.0\", \"file_name\": \"gk2a_ami_le1b_sw038_ko020lc_202510171554.nc\", \"origianl_sourece_file\": \"gk2a_ami_le1b_sw038_ela020ge_202510171554.nc\", \"channel_center_wavelength\": \"3.8\", \"channel_spatial_resolution\": \"2.0\", \"data_processing_center\": \"NMSC\", \"data_processing_mode\": \"operation\", \"file_format_version\": \"1.0.0_20181120\", \"instrument_name\": \"AMI\", \"satellite_name\": \"GK-2A\"}', '1', '2', '0', '2025-10-28 06:34:49', '1', '1'
+
+
+
+02:39:47	ALTER TABLE `netcdf_files`   ADD COLUMN `lat_min` DOUBLE NULL COMMENT '위도 최소값',   ADD COLUMN `lat_max` DOUBLE NULL COMMENT '위도 최대값',   ADD COLUMN `lon_min` DOUBLE NULL COMMENT '경도 최소값',   ADD COLUMN `lon_max` DOUBLE NULL COMMENT '경도 최대값',    ADD COLUMN `tile_generated` TINYINT(1) DEFAULT 0 COMMENT '타일 생성 여부' AFTER `has_preview`,   ADD COLUMN `tile_base_path` VARCHAR(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '타일 저장 경로 prefix' AFTER `tile_generated`,   ADD COLUMN `tile_min_zoom` INT DEFAULT NULL COMMENT '타일 최소 줌 레벨' AFTER `tile_base_path`,   ADD COLUMN `tile_max_zoom` INT DEFAULT NULL COMMENT '타일 최대 줌 레벨' AFTER `tile_min_zoom`,    ADD KEY `idx_lat_min` (`lat_min`),   ADD KEY `idx_lat_max` (`lat_max`),   ADD KEY `idx_lon_min` (`lon_min`),   ADD KEY `idx_lon_max` (`lon_max`),    ADD KEY `idx_tile_generated` (`tile_generated`)	
+
+
+
+0 row(s) affected, 1 warning(s): 1681 Integer display width is deprecated and will be removed in a future release. Records: 0  Duplicates: 0  Warnings: 1	0.115 sec
+
 
 '''
